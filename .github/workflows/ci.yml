@@ -75,23 +75,23 @@ jobs:
       - name: Check new note appears in GET
         run: curl -s http://localhost/api/notes | grep -q '"text":"CI note"'
 
-      - name: Check broken JSON return 400
+      - name: Check broken JSON return 422
         run: |
           code=$(curl -s -o body.json -w "%{http_code}" -X POST \
             -H "Content-Type: application/json" \
             -d '{"text":"broken"' http://localhost/api/notes)
           cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
+          test "$code" = "422"
+          grep -q '"detail"' body.json
 
-      - name: Check missing text field returns 400
+      - name: Check missing text field returns 422
         run: |
           code=$(curl -s -o body.json -w "%{http_code}" -X POST \
             -H "Content-Type: application/json" \
             -d '{}' http://localhost/api/notes)
           cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
+          test "$code" = "422"
+          grep -q '"detail"' body.json
 
       - name: Check empty text returns 400
         run: |
@@ -100,7 +100,7 @@ jobs:
             -d '{"text":""}' http://localhost/api/notes)
           cat body.json
           test "$code" = "400"
-          grep -q '"error"' body.json
+          grep -q '"detail"' body.json
 
       - name: Check text of 1000 characters is accepted
         run: |
@@ -110,24 +110,6 @@ jobs:
             -d "{\"text\":\"$long_text\"}" http://localhost/api/notes)
           echo "status: $code"
           test "$code" = "201"
-
-      - name: Check missing text field returns 400
-        run: |
-          code=$(curl -s -o body.json -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -d '{}' http://localhost/api/notes)
-          cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
-
-      - name: Check empty text returns 400
-        run: |
-          code=$(curl -s -o body.json -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -d '{"text":""}' http://localhost/api/notes)
-          cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
           
       - name: Show logs on failure
         if: failure()

@@ -21,7 +21,7 @@ let selectedId = null;
 /*
  * showError
  * Puts a message under the text field (red text, see style.css).
- * Used for errors from the API ({"error": "..."}) and network failures.
+ * Used for errors from the API ({"detail": "..."}) and network failures.
  */
 function showError(message) {
   errorMessage.textContent = message;
@@ -171,7 +171,7 @@ async function loadNotes() {
  * reads php://input, not $_POST).
  * Success is exactly 201: reload the list and open the created note
  * (its id comes from the response). Any other status shows the
- * "error" field from the API's {"error": "..."} format.
+ * "detail" field from the API's {"detail": "..."} format.
  * The Save button is disabled while the request runs and enabled
  * again in "finally", which runs on success and on error.
  */
@@ -188,7 +188,7 @@ async function saveNote() {
     const data = await response.json();
 
     if (response.status !== 201) {
-      showError(data.error || 'Something went wrong');
+      showError(data.detail || 'Something went wrong');
       return;
     }
 
