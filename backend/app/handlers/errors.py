@@ -1,13 +1,7 @@
-# Request: the incoming request, passed to every exception handler
-# logging: standard library, used to record the unexpected error with its traceback
 import logging
 
 from fastapi import FastAPI, Request
-
-# FastAPI: the exception raised when request data fails validations (wrong type, limit out of range)
 from fastapi.exceptions import RequestValidationError
-
-# JSONResponse: builds an HTTP response with a JSON body and a chosen status code
 from fastapi.responses import JSONResponse
 
 from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
@@ -47,10 +41,6 @@ def handle_unexpected_error(request: Request, error: Exception) -> JSONResponse:
     """Anything we did not plan for: log it once with the traceback, answer 500 without details for the client."""
     logger.error("Unhandled error", exc_info=error)
     return build_error_response(500, "Internal server error")
-    # syntax hint:
-    # logger.error(template, arg, exc_info=...): write an ERROR record
-    # "%s" in the template is filled with the argument after it (lazy: only if the record is emitted)
-    # exc_info=error: attach the traceback of this exception object to the record (works outside except too)
 
 
 def register_error_handlers(app: FastAPI) -> None:

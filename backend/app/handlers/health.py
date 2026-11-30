@@ -13,8 +13,6 @@ def check_database() -> bool:
 
 
 DatabaseCheckDependency = Annotated[bool, Depends(check_database)]
-# Type alias: the handler asks for a bool,
-# FastAPI gets it be calling check_database
 
 
 @router.get("", status_code=200, responses={503: {"description": "Database is unavailable"}})

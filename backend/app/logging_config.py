@@ -1,10 +1,6 @@
-# logging.config: standard library, applies a configuration dictionary (dictConfig)
 import logging.config
-
-# Any: type hint for "any value", the dictionary values hane different types
 from typing import Any
 
-# request_id_var: per-request storage; yhe filter reads the id of the current request from it
 from app.request_context import request_id_var
 
 LOG_FORMAT = "%(asctime)s %(levelname)s [request_id:%(request_id)s] %(name)s: %(message)s"
