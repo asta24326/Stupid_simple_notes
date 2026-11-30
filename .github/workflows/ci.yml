@@ -42,9 +42,6 @@ jobs:
       - name: Check database responds
         run: docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
 
-      - name: Check PHP connects to database
-        run: docker compose exec -T php php check_db.php
-
       - name: Check Nginx serves static page
         run: curl -f http://localhost/ | grep "Notes App"
         # curl -f = fail: if response is 400+, then it has non zero exit code

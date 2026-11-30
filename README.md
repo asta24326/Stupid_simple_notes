@@ -228,8 +228,8 @@ The tests do not need a database: the service and the HTTP layer run on in-memor
 - every HTTP status of the API
 - request id handling in the middleware, including unsafe header values
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
+
 ## Known limitations
  
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
-- Leftovers of the old PHP version (`backend/*.php`, `frontend/`, `nginx/`, the `php` and `nginx` services in `docker-compose.yml`) are still in the repository and are not used by the FastAPI backend. Use `make db`, not a plain `docker compose up`.
  

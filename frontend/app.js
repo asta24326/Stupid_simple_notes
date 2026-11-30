@@ -167,8 +167,7 @@ async function loadNotes() {
 /*
  * saveNote
  * Talks to the API: POST /api/notes with {"text": "..."}.
- * The Content-Type header tells the server the body is JSON (our PHP
- * reads php://input, not $_POST).
+ * The Content-Type header tells the server that the body is JSON.
  * Success is exactly 201: reload the list and open the created note
  * (its id comes from the response). Any other status shows the
  * "detail" field from the API's {"detail": "..."} format.
