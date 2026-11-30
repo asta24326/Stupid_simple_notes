@@ -45,6 +45,17 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 - **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar`), logs the request, returns the id to the client.
 - **Must not:** know about specific endpoints.
 
+### Health check
+- **Files:** route `backend/app/handlers/health.py`, check `backend/app/repositories/db/health.py`
+- **Does:** `GET /api/health` answers whether the app can reach the database. The check opens its own connection (2 seconds timeout) and runs `SELECT 1`; it returns `True` / `False` and writes a `WARNING` on failure. The route turns `True` into `200` and `False` into `503` with `{"detail": ...}`.
+- **Runs only when called:** nothing watches the database in the background. In the Docker stack the container healthcheck calls it every 10 seconds.
+- **Must not:** send the reason of a failure to the client (it goes to the log only).
+
+### Application assembly (`main.py`)
+- **Files:** `backend/app/main.py`
+- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `check_database` → `provide_database_check`) through `dependency_overrides`, and includes the routers.
+- **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
+
 ### Service (business layer)
 - **Files:** `backend/app/services/notes.py`
 - **Does:**
@@ -79,8 +90,39 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 - **Must not:** be replaced by scattered `os.environ` calls.
 
 ### Infrastructure
-- **Files:** `backend/app/migrate.py`, `db/migrations/*.sql`, logging config, `Makefile`, `.github/workflows/`
-- **Does:** database schema (versioned SQL migrations, table `schema_migrations`), running, checks, CI.
+- **Files:** `backend/app/migrate.py`, `db/migrations/*.sql`, logging config, `Makefile`, `.github/workflows/`, `backend/Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml`, `nginx/default.conf`
+- **Does:** database schema (versioned SQL migrations, table `schema_migrations`), running, checks, CI, the container image and the Docker stack (next section).
+
+## Docker stack
+
+```
+Browser
+  │  port 80 (the only published port)
+  ▼
+nginx ──────────────► serves frontend/ (static files)
+  │  /api/  http://app:8000
+  ▼
+app (FastAPI, Uvicorn) ──► db (PostgreSQL)
+                             ▲
+migrate (one-shot) ──────────┘
+```
+
+| Service | Image | Job |
+|---|---|---|
+| `nginx` | `nginx:1.27` | the only entry from outside: serves `frontend/`, forwards `/api/` to `app` with the client headers |
+| `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
+| `migrate` | `notes-app` (the same image) | runs `python -m app.migrate` and exits; its command replaces the default `CMD` |
+| `db` | `postgres:16` | data in the volume `pgdata`; healthy when `pg_isready` succeeds |
+
+**Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema.
+
+**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db). `backend` is `internal: true`, so nothing outside can reach it, and nginx cannot reach the database. `app` sits in both and is the only bridge.
+
+**Configuration:** one `.env` serves two worlds. Database user, password and name come from it. The host differs (`localhost` for `make run`, `db` inside Compose), so Compose sets `POSTGRES_HOST=db` itself.
+
+**Local development:** `docker-compose.override.yml` is merged automatically and publishes the database on `127.0.0.1:5432` (through an extra normal network, because an internal one cannot publish ports). CI and production use `docker compose -f docker-compose.yml`, which ignores it.
+
+**Image:** pinned `python:3.14-slim`, dependencies installed before the code is copied (layer cache), non-root user, `CMD` in exec form so the process receives the stop signal. `.dockerignore` is an allowlist: only `backend/requirements.txt`, `backend/app` and `db/migrations` enter the image, never `.env`.
 
 ## Where each decision lives
 
@@ -93,6 +135,12 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 | Commit / rollback | Unit of Work |
 | 404 / 400 / 422 / 500 | Error mapping |
 | SQL text | DB repository |
+| "Can the app reach the database?" | DB check (`repositories/db/health.py`) |
+| `200` or `503` for the health route | Health handler |
+| Which real function fills which empty provider | `main.py` |
+| Who starts first, who waits | Compose `depends_on` conditions |
+| Who can reach the database | Compose networks |
+| What is visible from outside | Compose `ports` (only nginx) |
 
 ## Error flow
 
@@ -119,9 +167,14 @@ Each level speaks its own language: SQL results, domain errors, HTTP statuses.
 | Service | unit tests with `FakeNotesRepository` and `FakeUnitOfWork` (no database) |
 | Handler | `TestClient` with a service built on fakes |
 | Logging, middleware | `caplog`, `TestClient` |
+| Health route | `TestClient` with the database check replaced by a fake function |
+| Database check | `monkeypatch` replaces `psycopg.connect` with a fake connection; `caplog` checks the `WARNING` |
+| Docker stack | not unit tests: CI starts it with Docker Compose and calls the API with `curl` from outside |
 | Migration runner | `tmp_path` + `monkeypatch` |
 | DB repository (SQL) | not covered yet (follow-up: tests against a real database) |
 
 ## Not implemented yet
 
 Authentication and authorization, mappers between entities and DTOs, cache, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing, connection pool.
+
+For the deployment side (image registry, HTTPS, secrets manager, several workers) see "Production notes" in the README.

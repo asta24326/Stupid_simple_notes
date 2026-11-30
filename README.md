@@ -12,7 +12,10 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 - One error format for every failure
 - Request id on every request (`X-Request-Id`), visible in the response and in every log line
 - Logging to stdout, level set by an environment variable
-- Unit tests for the service, the HTTP layer, the middleware and the logging setup
+- Health check `GET /api/health`: `200` when the database answers, `503` when it does not
+- The whole stack (Nginx, FastAPI, PostgreSQL, migrations) starts with one Docker Compose command
+- Unit tests for the service, the HTTP layer, the middleware, the health check and the logging setup
+
 ## Architecture
  
 ```
@@ -46,7 +49,37 @@ backend/
   tests/
 ```
  
-## Run locally
+## Run the whole stack in Docker
+
+Requirements: Docker with Docker Compose.
+
+```bash
+cp .env.example .env
+docker compose up -d --build --wait
+```
+
+The app is at http://localhost (Nginx, port 80). Stop it with `docker compose down`; add `-v` only if you also want to delete the database data.
+
+```
+Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
+                                         ▲
+                             migrate ────┘  (runs once, then exits)
+```
+
+| Service | Role |
+|---|---|
+| `nginx` | the only published port (80): serves `frontend/` and forwards `/api/` to `app` |
+| `app` | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200` |
+| `migrate` | one-shot job from the same image: `python -m app.migrate`, then it exits |
+| `db` | PostgreSQL 16, data in the volume `pgdata` |
+
+**Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`.
+
+**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db). `backend` is `internal`: nothing outside can reach it. Nginx is not in `backend`, so it cannot reach the database, and only port 80 is published.
+
+**Settings:** database user, password and name come from `.env`. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
+
+## Run locally (development)
  
 Requirements: Python 3.14, Docker with Docker Compose, `make`.
  
@@ -61,6 +94,8 @@ make run     # start the API with auto-reload
 ```
  
 The API listens on http://localhost:8000. Interactive documentation (Swagger UI) is at http://localhost:8000/docs.
+
+`make db` can reach PostgreSQL on `127.0.0.1:5432` because `docker-compose.override.yml` publishes that port; Compose reads this file automatically. CI and production run `docker compose -f docker-compose.yml`, which ignores it, so there the database has no published port.
  
 All settings live in `.env`; `.env.example` lists every variable with a comment.
  
@@ -95,7 +130,7 @@ Rules:
 - Never edit a migration that has been applied anywhere; fix mistakes with a new migration.
 - There are no rollback files: changes only go forward.
 - The baseline `0001_create_notes.sql` uses `IF NOT EXISTS`, so it also works on a database created before migrations existed.
-- CI runs `make migrate` before the tests that need the database.
+- In the Docker stack the `migrate` service applies the migrations before `app` starts, and CI relies on it.
 
 ## Deleting notes
 
@@ -123,10 +158,11 @@ exist, the answer is `404` and nothing is deleted. `POST` is used because
 
 ## API
  
-Base URL: `http://localhost:8000/api`. Requests and responses use JSON.
+Base URL: `http://localhost/api` in the Docker stack (through Nginx), or `http://localhost:8000/api` with `make run`. Requests and responses use JSON.
  
 | Method | Path | Success | Description |
 |---|---|---|---|
+| `GET` | `/api/health` | `200` | health check: the app is up and the database answers (`503` otherwise) |
 | `GET` | `/api/notes` | `200` | list notes, newest first |
 | `GET` | `/api/notes/{id}` | `200` | one note |
 | `POST` | `/api/notes` | `201` | create a note |
@@ -162,6 +198,19 @@ curl -X POST -H "Content-Type: application/json" \
   -d '{"text":"Buy milk"}' http://localhost:8000/api/notes
 ```
  
+### `GET /api/health`
+
+Opens a connection to the database (it waits at most 2 seconds) and runs `SELECT 1`.
+
+```bash
+curl -i http://localhost/api/health
+```
+
+- database answers: `200` and `{"status": "ok"}`
+- database does not answer: `503` and `{"detail": "Database is unavailable"}`; the reason goes to the log as a `WARNING`, never to the client
+
+The check runs only when someone calls it. In the Docker stack the container healthcheck calls it every 10 seconds, so a stopped database shows up in the log and as `unhealthy` within one interval.
+
 ### Errors
  
 Every error has the same format:
@@ -176,6 +225,7 @@ Every error has the same format:
 | `404 Not Found` | no note with this id |
 | `422 Unprocessable Entity` | wrong type (for example a number instead of a string) or `limit`/`offset` out of range; FastAPI checks this before our code runs. The response is always `{"detail": "Invalid request data"}`; which field was wrong is only written to the log |
 | `500 Internal Server Error` | unexpected error; the response has no details, they are only written to the log |
+| `503 Service Unavailable` | `GET /api/health` only: the database does not answer |
  
 ## Logging
  
@@ -228,6 +278,31 @@ The tests do not need a database: the service and the HTTP layer run on in-memor
 - every HTTP status of the API
 - request id handling in the middleware, including unsafe header values
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
+- the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
+
+The real database is checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside.
+
+## Production notes
+
+Already in place:
+
+- the image has a pinned base version, installs dependencies before copying the code (layer cache) and runs as a non-root user
+- `.env` never enters the image (`.dockerignore` is an allowlist)
+- health checks and a start order (`db` → `migrate` → `app` → `nginx`); a failed migration stops the start
+- migrations are a separate one-shot step, not part of the app start
+- networks are split by role: Nginx cannot reach the database, and only port 80 is published
+- the production dependencies do not include the test tools
+
+To be done next:
+
+- build the image in CI, push it to a registry and only pull it on the server (now it is built where it runs)
+- keep secrets in a secrets manager instead of a `.env` file on the server
+- HTTPS: a TLS certificate on Nginx
+- bake `frontend/` into an Nginx image instead of a bind mount, so the server needs no source files
+- several Uvicorn workers (or Gunicorn) for more than one CPU core
+- a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host
+- skip the access log line for the health route (now one line every 10 seconds)
+- backups of the `pgdata` volume; migrations only go forward
 
 ## Known limitations
  
