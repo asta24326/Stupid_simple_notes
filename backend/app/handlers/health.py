@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
-from app.handlers.errors import error_response
+from app.handlers.errors import build_error_response
 
 router = APIRouter(prefix="/api/health")
 
@@ -17,9 +17,9 @@ DatabaseCheckDependency = Annotated[bool, Depends(check_database)]
 # FastAPI gets it be calling check_database
 
 
-@router.get("")
+@router.get("", status_code=200, responses={503: {"description": "Database is unavailable"}})
 def health(database_is_up: DatabaseCheckDependency):
     """200 when the database answers, 503 when it does not."""
     if not database_is_up:
-        return error_response(503, "Database is unavailable")
+        return build_error_response(503, "Database is unavailable")
     return {"status": "ok"}
