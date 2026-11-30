@@ -44,12 +44,6 @@ class FakeConnect:
             raise self._error
         return self._connection
 
-    # syntax:
-    # __call__ = special method that makes an object callable like a function: fake_connect(...)
-    # **kwargs = collect all named arguments into a dictionary {"host": ..., "port": ...}
-    # a or b = a if a is truthy, otherwise b (here: given connection, or a default one)
-    # self.calls = list of dictionaries, one per call, for the test to inspect afterwards
-
 
 def create_test_settings() -> Settings:
     """Settings with recognizable values, so the test does not depend on a real .env file."""
@@ -66,13 +60,6 @@ def test_returns_true_when_database_answers(monkeypatch, caplog):
     """Connection and query work: True and nothing is logged."""
     fake_connect = FakeConnect()
     monkeypatch.setattr(psycopg, "connect", fake_connect)
-    # syntax hint:
-    # monkeypatch = pytest fixture that undoes every change when the test ends
-    # setattr(target, "name", value) = on the object "target", replace the attribute "name" with "value"
-    # psycopg = the module whose attribute is replaced (the object, not a string)
-    # "connect" = the attribute name as a string
-    # fake_connect = what th  name points to during this test; after the test the real one is restored
-    # effect: the line psycopg.connect(...) inside is_database_available now calls fake_connect(...)
 
     with caplog.at_level(logging.WARNING):
         result = is_database_available(create_test_settings())

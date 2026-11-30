@@ -1,14 +1,8 @@
-# pytest: test framework
-# Standard library: logging levels (logging.INFO)
 import logging
 
 import pytest
-
-# FastAPI: the application class; TestClient: calls the app in the same process, no real server
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-# BaseHTTPMiddleware: Starlette wrapper that turns our async function into middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.handlers.errors import register_error_handlers
@@ -36,7 +30,6 @@ def build_test_app() -> FastAPI:
 
 @pytest.fixture
 def client() -> TestClient:
-    # No yield: there is nothing to clean up after the test
     return TestClient(build_test_app())
 
 
@@ -60,7 +53,6 @@ def test_unsafe_request_id_is_replaced(client: TestClient) -> None:
 
 
 def test_unexpected_error_returns_500_and_logs_once(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
-    # Capture records of level INFO and above while the block runs
     with caplog.at_level(logging.INFO):
         response = client.get("/failing_route")
 
