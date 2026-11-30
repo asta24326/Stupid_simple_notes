@@ -32,22 +32,26 @@ jobs:
         run: cp .env.example .env
 
       - name: Start containers
-        run: docker compose up -d --build --wait
-
-      - name: Apply database migrations
-        run: make migrate
-        # make migrate = cd backend && python3 -m app.migrate
-        # The database is reachable on 127.0.0.1:5432 (published port), settings come from .env
+        run: docker compose -f docker-compose.yml up -d --build --wait
+        # -f docker-compose.yml = use only the main file: without it Compose would also read
+        #   docker-compose.override.yml (local development only) and publish the database port
+        # the migrate service applies the migrations before app starts, so no separate migration step is needed
 
       - name: Check database responds
-        run: docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
-
-      - name: Check PHP connects to database
-        run: docker compose exec -T php php check_db.php
+        run: docker compose -f docker-compose.yml exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
 
       - name: Check Nginx serves static page
         run: curl -f http://localhost/ | grep "Notes App"
         # curl -f = fail: if response is 400+, then it has non zero exit code
+
+      - name: Check GET /api/health returns 200
+        run: |
+          code=$(curl -s -o body.json -w "%{http_code}" http://localhost/api/health)
+          cat body.json
+          test "$code" = "200"
+          grep -q '"status"' body.json
+        # goes through Nginx like a real client: Nginx -> app -> database
+        # 200 means the app is up AND it reached the database (a broken database would give 503)
 
       - name: Check GET /api/notes returns 200
         run: |
@@ -75,23 +79,23 @@ jobs:
       - name: Check new note appears in GET
         run: curl -s http://localhost/api/notes | grep -q '"text":"CI note"'
 
-      - name: Check broken JSON return 400
+      - name: Check broken JSON return 422
         run: |
           code=$(curl -s -o body.json -w "%{http_code}" -X POST \
             -H "Content-Type: application/json" \
             -d '{"text":"broken"' http://localhost/api/notes)
           cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
+          test "$code" = "422"
+          grep -q '"detail"' body.json
 
-      - name: Check missing text field returns 400
+      - name: Check missing text field returns 422
         run: |
           code=$(curl -s -o body.json -w "%{http_code}" -X POST \
             -H "Content-Type: application/json" \
             -d '{}' http://localhost/api/notes)
           cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
+          test "$code" = "422"
+          grep -q '"detail"' body.json
 
       - name: Check empty text returns 400
         run: |
@@ -100,7 +104,7 @@ jobs:
             -d '{"text":""}' http://localhost/api/notes)
           cat body.json
           test "$code" = "400"
-          grep -q '"error"' body.json
+          grep -q '"detail"' body.json
 
       - name: Check text of 1000 characters is accepted
         run: |
@@ -110,32 +114,14 @@ jobs:
             -d "{\"text\":\"$long_text\"}" http://localhost/api/notes)
           echo "status: $code"
           test "$code" = "201"
-
-      - name: Check missing text field returns 400
-        run: |
-          code=$(curl -s -o body.json -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -d '{}' http://localhost/api/notes)
-          cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
-
-      - name: Check empty text returns 400
-        run: |
-          code=$(curl -s -o body.json -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -d '{"text":""}' http://localhost/api/notes)
-          cat body.json
-          test "$code" = "400"
-          grep -q '"error"' body.json
           
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs
+        run: docker compose -f docker-compose.yml logs
 
       - name: Stop containers
         if: always()
-        run: docker compose down -v
+        run: docker compose -f docker-compose.yml down -v
 
 
 # Syntax

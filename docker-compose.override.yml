@@ -1,0 +1,15 @@
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - backend
+      - dev
+
+networks:
+  dev:
+# This file is only for local development: Compose merges it into docker-compose.yml automatically.
+# CI and production use "docker compose -f docker-compose.yml ...", which skips it.
+# ports: publish the database on my Mac, bound to 127.0.0.1 so other computers cannot connect
+# dev network: a normal (not internal) network; an internal network cannot publish ports to the host
+# networks list: db stays in backend (the app still finds it) and also joins dev

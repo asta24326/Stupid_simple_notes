@@ -16,28 +16,70 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10 #how many fails in a row to set status unhealthy
-    ports:
-      - "127.0.0.1:5432:5432" #port on my pc : port in container -> to reach it from outside
     volumes:
       - pgdata:/var/lib/postgresql/data #pgdata lives separately from container
+    networks:
+      - backend
 
-  ### ---- PHP Service
-  php:
-    build: ./backend # says to compose (not to download) image, but to build it from dockerfile located in ./backend
+  # ----- Migrate service (one-shot: applies SQL migrations and exits)
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: notes-app
+    command: ["python", "-m", "app.migrate"]
     environment:
-      DB_HOST: db
-      DB_PORT: "5432"
-      DB_NAME: ${POSTGRES_DB}
-      DB_USER: ${POSTGRES_USER}
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
-    volumes:
-      - ./backend:/var/www/html
-      # [folder in host]:[folder in container] - it's called "bind mount"
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    restart: "no"
     depends_on:
       db:
         condition: service_healthy
+    # build + image: same recipe and same name as app, so Docker builds it once and both use it
+    # command = replaces the CMD of the Dockerfile: run the migrations instead of the web server
+    # restart "no" = a finished task must not be started again (the quotes matter: plain no is YAML "false")
+    # depends_on ... service_healthy = wait until the database healthcheck passes
+    networks:
+      - backend
 
-
+  # ----- App service(FastAPI)
+  app:
+    build: 
+      context: .
+      dockerfile: backend/Dockerfile
+    image: notes-app
+    # name of the built image; migrate will use the same name, so it is ONE image for both services
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # ${NAME:-default} = take NAME from .env; if it is missing or empty, use the default (INFO)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      # test = a command Docker runs INSIDE the container; exit code 0 = healthy, anything else = unhealthy
+      # CMD = run the program directly (no shell); the slim image has no curl, so we use Python itself
+      # urlopen raises an error on a non-2xx answer, so our 503 (database down) turns into "unhealthy"
+      # interval = how often to check; 
+      # timeout = how long one check may take;
+      # retries = failed checks in a row before the status becomes "unhealthy"
+      # start_period = grace time after the start: failures in this window do not count
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+        # start only after migrate exited with code 0; if it failed, app never starts
+    networks:
+      - frontend
+      - backend
+      
   ### ---- NGINX Service
   nginx:
     image: nginx:1.27
@@ -50,12 +92,21 @@ services:
       # we replace content from our volume {left one} to containers dir {right}
       # ro = read-only, to secure from overwriting 
     depends_on:
-      - php
-    
+      app:
+        condition: service_healthy
+    networks:
+      - frontend    
 
 # volumes=tom, it's list of attached folders, - starts the list
 volumes:
   pgdata: #empty values means - use default
+networks:
+  frontend:
+  backend:
+    internal: true
+  # frontend = normal network: nginx lives here (the host can reach its port 80) and app lives here so nginx can reach it
+  # backend = "internal: true": no route to or from the outside world; app, migrate and db talk here
+  # nginx is NOT in backend, so it cannot reach the database (least privilege)
 
 
 
