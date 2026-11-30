@@ -32,19 +32,26 @@ jobs:
         run: cp .env.example .env
 
       - name: Start containers
-        run: docker compose up -d --build --wait
-
-      - name: Apply database migrations
-        run: make migrate
-        # make migrate = cd backend && python3 -m app.migrate
-        # The database is reachable on 127.0.0.1:5432 (published port), settings come from .env
+        run: docker compose -f docker-compose.yml up -d --build --wait
+        # -f docker-compose.yml = use only the main file: without it Compose would also read
+        #   docker-compose.override.yml (local development only) and publish the database port
+        # the migrate service applies the migrations before app starts, so no separate migration step is needed
 
       - name: Check database responds
-        run: docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
+        run: docker compose -f docker-compose.yml exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
 
       - name: Check Nginx serves static page
         run: curl -f http://localhost/ | grep "Notes App"
         # curl -f = fail: if response is 400+, then it has non zero exit code
+
+      - name: Check GET /api/health returns 200
+        run: |
+          code=$(curl -s -o body.json -w "%{http_code}" http://localhost/api/health)
+          cat body.json
+          test "$code" = "200"
+          grep -q '"status"' body.json
+        # goes through Nginx like a real client: Nginx -> app -> database
+        # 200 means the app is up AND it reached the database (a broken database would give 503)
 
       - name: Check GET /api/notes returns 200
         run: |
@@ -110,11 +117,11 @@ jobs:
           
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs
+        run: docker compose -f docker-compose.yml logs
 
       - name: Stop containers
         if: always()
-        run: docker compose down -v
+        run: docker compose -f docker-compose.yml down -v
 
 
 # Syntax
