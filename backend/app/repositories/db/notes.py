@@ -102,20 +102,6 @@ class DbNotesRepository(NotesRepositoryInterface):
 
         return [row[0] for row in rows]
 
-    # Syntax hint: why (note_ids,) and not (note_ids)
-    #
-    # The second argument of cursor.execute() is a CONTAINER of values, one value per %s.
-    # A comma makes a tuple; brackets alone only group an expression.
-    #
-    #   note_ids     = [1, 2, 3]       the list itself
-    #   (note_ids)   = [1, 2, 3]       brackets only group, still the same list;
-    #                                  execute reads it as THREE values for one %s -> error
-    #   (note_ids,)  = ([1, 2, 3],)    a tuple with ONE element, and that element is the list;
-    #                                  execute reads it as ONE value for one %s -> OK
-    #
-    # psycopg sends the list to PostgreSQL as one array ($1 = '{1,2,3}'),
-    # and "id = ANY(%s)" checks the id against every element of that array.
-
     def _row_to_note(self, row: tuple) -> Note:
         """Turn one table row (id, text, created_at) into a domain model Note."""
         return Note(id=row[0], text=row[1], created_at=row[2])

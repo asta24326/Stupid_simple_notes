@@ -13,7 +13,6 @@ def get_notes_service() -> NotesService:
     raise NotImplementedError
 
 
-# Type alias: is a simple assignment, we put type and description into variable
 NotesServiceDependency = Annotated[NotesService, Depends(get_notes_service)]
 
 
@@ -24,9 +23,6 @@ def list_notes(
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """Show one page of notes, newest first."""
-    # syntax: "before calling this function, call the provider and place it to the service var"
-    # syntax: ge = greater or equal, le = less or equal
-    # so that's how we limit out input data from browser
 
     notes = service.list_notes(limit, offset)
     return notes

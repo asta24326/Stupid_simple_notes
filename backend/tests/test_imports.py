@@ -1,4 +1,3 @@
-# importlib: standard library, import a module by its name written as a string
 import importlib
 
 import pytest

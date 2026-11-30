@@ -1,4 +1,3 @@
-# Standard library: logging levels (logging.INFO)
 import logging
 
 import pytest
@@ -26,17 +25,8 @@ def test_create_note_returns_note_with_text():
 def test_create_note_rejects_empty_text():
     service = make_service()
 
-    # We create context manager object, and make it wait for EmptyTextError.
-    # If no, pytest raises "Failed" error with message "DID NOT RAISE <class 'EmptyTextError'>
     with pytest.raises(EmptyTextError):
         service.create_note("")
-    # Same look:
-    # try:
-    #    service.create_note("")
-    # except EmptyTextError:
-    #    return
-    # assert False, "EmptyTextError was not raised"
-    # (manually failing and throwing up AssertionError with message "EmptyTextError was not raised")
 
 
 def test_create_note_accepts_whitespace_only_text():
@@ -216,7 +206,6 @@ def test_create_note_logs_event_without_note_text(caplog: pytest.LogCaptureFixtu
     """Creating a note logs its id, and the private notes text never reaches the log"""
     service = make_service()
 
-    # Capture records of level INFO and above while the block runs
     with caplog.at_level(logging.INFO):
         created_note = service.create_note("private note text")
 
@@ -256,11 +245,9 @@ def test_delete_notes_with_a_missing_id_rolls_back_and_names_it():
     existing_note = service.create_note("exists")
     commits_before = unit_of_work.commits
 
-    # "as error_info" keeps the caught exception inside an ExceptionInfo object
     with pytest.raises(NoteNotFoundError) as error_info:
         service.delete_notes([existing_note.id, 99])
 
-    # error_info.value is the exception object; str() gives its message
     assert str(error_info.value) == "Notes not found: [99]"
     assert unit_of_work.commits == commits_before
     assert unit_of_work.rollbacks == 1

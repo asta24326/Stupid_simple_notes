@@ -2,8 +2,6 @@ from datetime import datetime
 
 from app.models.note import Note
 from app.repositories.notes_interface import NotesRepositoryInterface
-
-# UnitOfWork: the interface the fake implements
 from app.unit_of_work_interface import UnitOfWorkInterface
 
 

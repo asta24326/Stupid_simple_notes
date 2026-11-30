@@ -1,25 +1,13 @@
-# pytest: test runner; fixture marks a function that prepares objects for tests
 import logging
 
 import pytest
 from fastapi import FastAPI
-
-# TestClient: calls the app without a real server
 from fastapi.testclient import TestClient
 
-# register_error_handlers: maps domain errors to HTTP responses (the code under test)
 from app.handlers.errors import register_error_handlers
-
-# get_notes_service: the empty provider the handlers ask for; router: the /api/notes routes
 from app.handlers.notes import get_notes_service, router
-
-# MAX_BATCH_SIZE: the id limit of one batch request, used to build a too long list
 from app.handlers.schemas import MAX_BATCH_SIZE
-
-# NotesService: the business rules layer, built here on a fake repository
 from app.services.notes import NotesService
-
-# FakeNotesRepository: notes in a list, no database
 from tests.fakes import FakeNotesRepository, FakeUnitOfWork
 
 

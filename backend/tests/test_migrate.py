@@ -1,7 +1,5 @@
-# Standard library: paths as objects
 from pathlib import Path
 
-# Our code: the module itself (to replace its folder constant in a test) and the functions under test
 import app.migrate as migrate_module
 from app.migrate import collect_pending_files, find_migration_files
 
