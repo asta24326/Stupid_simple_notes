@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     postgres_password: str
     postgres_host: str = "localhost"
     postgres_port: int = 5432
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    cache_ttl_seconds: int = 60
+    redis_timeout_seconds: float = 0.2
 
     # Where to read variables from (.env one level up) and how to handle unknown keys:
     # extra="ignore" silently ignores variables not defined on Settings.
