@@ -25,7 +25,7 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 ## Layers
 
 ### Handler (transport layer)
-- **Files:** `backend/app/handlers/notes.py`
+- **Files:** `backend/app/handlers/notes_handler.py`
 - **Does:** receives the HTTP request, gets already validated data, calls the service, returns status code and body.
 - **Must not:** contain business rules, SQL, or decide transaction boundaries.
 - **Rule of thumb:** a route function is a few lines: call the service, return the result.
@@ -53,11 +53,11 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 
 ### Application assembly (`main.py`)
 - **Files:** `backend/app/main.py`
-- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `check_database` → `provide_database_check`) through `dependency_overrides`, and includes the routers.
+- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers.
 - **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
 
 ### Service (business layer)
-- **Files:** `backend/app/services/notes.py`
+- **Files:** `backend/app/services/notes_service.py`
 - **Does:**
   - business rules (text is not empty, note must exist, batch size, duplicates);
   - raises domain errors (`NoteNotFoundError`, validation errors);
@@ -66,13 +66,13 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 - **Must not:** know about HTTP (status codes, `Request`) or SQL.
 
 ### Repository interface
-- **Files:** `backend/app/repositories/notes_interface.py`
+- **Files:** `backend/app/repositories/notes_repository_interface.py`
 - **Does:** the contract: which storage operations exist and what they return.
 - **Returns facts, not decisions:** `None`, `bool`, list of ids.
 - **Must not:** contain implementation.
 
 ### DB repository (data access layer)
-- **Files:** `backend/app/repositories/db/notes.py`
+- **Files:** `backend/app/repositories/db/notes_repository.py`
 - **Does:** SQL with psycopg, mapping rows to `Note`, soft delete filter `deleted_at IS NULL`, batch operations in one query (`id = ANY(%s)`).
 - **Must not:** raise domain errors, call `commit`, or know about HTTP.
 

@@ -3,9 +3,9 @@ import importlib
 import pytest
 
 MODULES_WITH_THE_REAL_DATABASE = [
-    "app.repositories.db.notes",
+    "app.repositories.db.notes_repository",
     "app.repositories.db.unit_of_work",
-    "app.handlers.notes",
+    "app.handlers.notes_handler",
     "app.handlers.errors",
 ]
 

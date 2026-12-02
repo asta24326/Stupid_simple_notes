@@ -1,19 +1,19 @@
 from collections.abc import Iterator
 
 import psycopg
+from backend.app.handlers.health_check_handler import healthcheck_database
+from backend.app.handlers.health_check_handler import router as health_router
 from fastapi import FastAPI
 
 from app.config import Settings
 from app.handlers.errors import register_error_handlers
-from app.handlers.health import check_database
-from app.handlers.health import router as health_router
 from app.handlers.middleware import request_id_middleware
-from app.handlers.notes import get_notes_service, router
+from app.handlers.notes_handler import get_notes_service, router
 from app.logging_config import configure_logging
 from app.repositories.db.health import is_database_available
-from app.repositories.db.notes import DbNotesRepository
+from app.repositories.db.notes_repository import DbNotesRepository
 from app.repositories.db.unit_of_work import DbUnitOfWork
-from app.services.notes import NotesService
+from app.services.notes_service import NotesService
 
 settings = Settings()
 configure_logging(settings.log_level)
@@ -36,7 +36,7 @@ def provide_notes_service() -> Iterator[NotesService]:
         connection.close()
 
 
-def provide_database_check() -> bool:
+def provide_database_healthcheck() -> bool:
     """Function to check if database is alive and healthy. If not return False."""
     return is_database_available(settings)
 
@@ -52,8 +52,8 @@ app.middleware("http")(request_id_middleware)
 # dependency_overrides - means we replace call of get_notes_service with provide_notes_service
 app.dependency_overrides[get_notes_service] = provide_notes_service
 
-# when handler calls check_database(), FastAPI calls provide_database_check() instead
-app.dependency_overrides[check_database] = provide_database_check
+# when handler calls healthcheck_database(), FastAPI calls provide_database_healthcheck() instead
+app.dependency_overrides[healthcheck_database] = provide_database_healthcheck
 
 app.include_router(router)
 

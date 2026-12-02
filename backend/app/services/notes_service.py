@@ -2,7 +2,7 @@ import logging
 
 from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
 from app.models.note import Note
-from app.repositories.notes_interface import NotesRepositoryInterface
+from app.repositories.notes_repository_interface import NotesRepositoryInterface
 from app.unit_of_work_interface import UnitOfWorkInterface
 
 logger: logging.Logger = logging.getLogger(__name__)

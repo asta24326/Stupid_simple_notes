@@ -1,7 +1,8 @@
 from datetime import datetime
 
+from app.cache.cache_interface import CacheInterface
 from app.models.note import Note
-from app.repositories.notes_interface import NotesRepositoryInterface
+from app.repositories.notes_repository_interface import NotesRepositoryInterface
 from app.unit_of_work_interface import UnitOfWorkInterface
 
 
@@ -75,3 +76,19 @@ class FakeUnitOfWork(UnitOfWorkInterface):
     def rollback(self) -> None:
         """Remember that the block was rolled back"""
         self.rollbacks += 1
+
+
+class FakerRedisCache(CacheInterface):
+    """"""
+
+    def get(self, key: str) -> str | None:
+        """Returns a requested value of the passed key or None if key not found."""
+
+    def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        """Adds key: value and ttl setting to cache db."""
+
+    def delete(self, *keys: str) -> None:
+        """Removes keys and its values from cache db. Returns None, with no need to check if it was successful."""
+
+    def increment(self, key: str) -> int | None:
+        """Add 1 to the value of the key (it starts from 0) and return the new value; None if the cache failed."""

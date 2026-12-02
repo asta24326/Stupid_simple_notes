@@ -7,12 +7,12 @@ from app.handlers.errors import build_error_response
 router = APIRouter(prefix="/api/health")
 
 
-def check_database() -> bool:
+def healthcheck_database() -> bool:
     """Dependency provider of the database check; main.py replaces it with the real one."""
     raise NotImplementedError
 
 
-DatabaseCheckDependency = Annotated[bool, Depends(check_database)]
+DatabaseCheckDependency = Annotated[bool, Depends(healthcheck_database)]
 
 
 @router.get("", status_code=200, responses={503: {"description": "Database is unavailable"}})

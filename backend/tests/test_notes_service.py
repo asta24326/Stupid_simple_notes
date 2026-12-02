@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
-from app.services.notes import MAX_TEXT_LENGTH, NotesService
+from app.services.notes_service import MAX_TEXT_LENGTH, NotesService
 from tests.fakes import FakeNotesRepository, FakeUnitOfWork
 
 
@@ -209,7 +209,7 @@ def test_create_note_logs_event_without_note_text(caplog: pytest.LogCaptureFixtu
     with caplog.at_level(logging.INFO):
         created_note = service.create_note("private note text")
 
-    service_records = [record for record in caplog.records if record.name == "app.services.notes"]
+    service_records = [record for record in caplog.records if record.name == "app.services.notes_service"]
 
     assert len(service_records) == 1
     assert service_records[0].levelno == logging.INFO
@@ -277,7 +277,7 @@ def test_delete_notes_logs_event_without_note_text(caplog: pytest.LogCaptureFixt
     with caplog.at_level(logging.INFO):
         service.delete_notes([second_note.id, first_note.id])
 
-    service_records = [record for record in caplog.records if record.name == "app.services.notes"]
+    service_records = [record for record in caplog.records if record.name == "app.services.notes_service"]
 
     assert len(service_records) == 1
     assert service_records[0].levelno == logging.INFO
