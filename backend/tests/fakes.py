@@ -1,9 +1,9 @@
 from datetime import datetime
 
+from app.abstract_unit_of_work import AbstractUnitOfWork
 from app.cache.cache_interface import CacheInterface
 from app.models.note import Note
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
-from app.unit_of_work_interface import UnitOfWorkInterface
 
 
 class FakeNotesRepository(NotesRepositoryInterface):
@@ -61,7 +61,7 @@ class FakeNotesRepository(NotesRepositoryInterface):
         return deleted_ids
 
 
-class FakeUnitOfWork(UnitOfWorkInterface):
+class FakeUnitOfWork(AbstractUnitOfWork):
     """Counts commits and rollbacks, so tests can check them without a database."""
 
     def __init__(self) -> None:

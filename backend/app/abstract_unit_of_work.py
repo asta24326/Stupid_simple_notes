@@ -2,10 +2,10 @@ from abc import ABC, abstractmethod
 from types import TracebackType
 
 
-class UnitOfWorkInterface(ABC):
+class AbstractUnitOfWork(ABC):
     """Boundary of one business transaction: everything inside the 'with' block is 'saved' together or not at all."""
 
-    def __enter__(self) -> "UnitOfWorkInterface":
+    def __enter__(self) -> "AbstractUnitOfWork":
         """Start of the block: the transaction begins with the first query, so there is nothing to prepare."""
         return self
 
