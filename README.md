@@ -41,7 +41,7 @@ backend/
     repositories/      repository interface and PostgreSQL implementation
     models/            Note
     errors.py          domain errors (empty text, text too long, note not found)
-    unit_of_work_interface.py  interface of the transaction boundary
+    abstract_unit_of_work.py  interface of the transaction boundary
     config.py          settings from environment variables
     logging_config.py  logging setup (dictConfig) and the request id filter
     request_context.py request id storage (ContextVar) and validation
@@ -307,4 +307,6 @@ To be done next:
 ## Known limitations
  
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
+- While Redis is down, every call to the cache writes its own `WARNING` (up to three per request) and each one still tries to reach Redis. A circuit breaker (stop calling the cache for a few seconds after a failure and log once) would remove the noise and the extra work.
+- A request opens a database connection before it checks the cache, so a cache hit saves the SQL query but not the connection. A connection pool or a lazy connection would remove that cost.
  
