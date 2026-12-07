@@ -15,6 +15,13 @@ class RedisCache(CacheInterface):
         """Take a ready Redis client from outside (dependency injection)."""
         self._client = client
 
+    def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        """Store the value under the key and let Redis delete it after ttl_seconds."""
+        try:
+            self._client.set(key, value, ex=ttl_seconds)
+        except RedisError as error:
+            logger.warning("Cache set failed for key %s: %s", key, error)
+
     def get(self, key: str) -> str | None:
         """Return stored string from cache, or None if the key is missing or Redis failed."""
         try:
@@ -22,13 +29,6 @@ class RedisCache(CacheInterface):
         except RedisError as error:
             logger.warning("Cache get failed for key %s: %s", key, error)
             return None
-
-    def set(self, key: str, value: str, ttl_seconds: int) -> None:
-        """Store the value under the key and let Redis delete it after ttl_seconds."""
-        try:
-            self._client.set(key, value, ex=ttl_seconds)
-        except RedisError as error:
-            logger.warning("Cache set failed for key %s: %s", key, error)
 
     def delete(self, *keys: str) -> None:
         """Remove the keys; keys that do not exist are ignored."""
