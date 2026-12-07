@@ -107,3 +107,38 @@ class FakeRedisCache(CacheInterface):
         new_value = int(self._data.get(key, "0")) + 1
         self._data[key] = str(new_value)
         return new_value
+
+
+class FakeConnection:
+    """A database connection that only writes its calls into a shared list."""
+
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    def rollback(self) -> None:
+        """Remember that the transaction was rolled back."""
+        self._events.append("rollback")
+
+
+class FakeConnectionPool:
+    """A pool that gives one fixed connection, or raises a given error instead.
+    It has no parent class: it only needs the two methods the code calls (duck typing)."""
+
+    def __init__(
+        self, events: list[str], connection: FakeConnection | None = None, error: Exception | None = None
+    ) -> None:
+        self._events = events
+        self._connection = connection
+        self._error = error
+        self.returned: list[FakeConnection] = []
+
+    def getconn(self) -> FakeConnection:
+        """Raise the given error, or give the fixed connection."""
+        if self._error is not None:
+            raise self._error
+        return self._connection
+
+    def putconn(self, connection: FakeConnection) -> None:
+        """Remember that the connection came back to the pool."""
+        self._events.append("putconn")
+        self.returned.append(connection)
