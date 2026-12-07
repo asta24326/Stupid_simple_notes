@@ -145,3 +145,4 @@ class CachedNotesRepository(NotesRepositoryInterface):
             self._invalidation_list.delete_key(_generate_note_key(note_id))
         if deleted_ids:  # not empty list, != []
             self._invalidation_list.increment_counter(_PAGE_GENERATION_KEY)
+        return deleted_ids
