@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (133 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (140 in total).
 
 ## Levels
 
@@ -30,6 +30,7 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | `FakeRedisClient` | `tests/unit/test_redis_cache.py` | stands in for the `redis.Redis` client: keeps strings in a dict, can fail every call with a `RedisError`, counts `delete` calls. It lives in the one file that uses it |
 | `FailingCommitUnitOfWork` | `tests/unit/test_cache_invalidation_unit_of_work.py` | a unit of work whose `commit` raises, like a database that refuses to save |
 | `FakeConnect`, `FakeConnection` | `tests/unit/test_health_repository.py` | stand in for `psycopg.connect` and its connection |
+| `FakeConnectionPool`, `FakeConnection` | `tests/fakes.py` | a pool that gives one fixed connection or raises a given error; both write `rollback` and `putconn` into one shared list, so a test sees the order of the calls |
 
 ## Summary by area
 
@@ -50,6 +51,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Cache after commit (`CacheInvalidationUnitOfWork`) | unit | `unit/test_cache_invalidation_unit_of_work.py` | 3 |
 | Cached repository (`CachedNotesRepository`) | unit | `unit/test_cached_notes_repository.py` | 22 |
 | Service with the cache layers | component | `component/test_notes_service_with_cache.py` | 3 |
+| Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 5 |
+| Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 
 ## Notes service (`unit/test_notes_service.py`, unit, 25)
 
@@ -237,6 +240,25 @@ The chain is assembled as in `main.py` (`NotesService` + `CachedNotesRepository`
 | `test_create_note_makes_the_next_list_notes_include_the_new_note` | a user creates a note and opens the list: the new note is there |
 | `test_delete_notes_with_a_missing_id_leaves_the_cache_as_it_was` | the batch is rolled back, so the cached entry and the cached page are still served from the cache |
 
+## Connection pool (`unit/test_provide_notes_service.py`, unit, 5)
+
+`main.pool` is replaced by a `FakeConnectionPool` (`monkeypatch.setattr`), and the generator `provide_notes_service` is driven by hand: `next()` gives the service, the second `next()` ends the request, `throw()` makes the handler fail. `tests/conftest.py` sets the three required `POSTGRES_*` variables (only when they are missing) and `LOG_LEVEL=WARNING`, because importing `main.py` reads the settings and configures logging.
+
+| Test | What it checks |
+|---|---|
+| `test_provide_notes_service_gives_the_connection_back_after_the_request` | a normal request returns the connection to the pool once |
+| `test_provide_notes_service_rolls_back_before_giving_the_connection_back` | the order is `rollback`, then `putconn` |
+| `test_provide_notes_service_gives_the_connection_back_when_the_request_fails` | the handler fails: the error goes on and the connection is still returned |
+| `test_provide_notes_service_raises_database_busy_error_when_the_pool_times_out` | `PoolTimeout` becomes `DatabaseBusyError` and the original error is its cause |
+| `test_provide_notes_service_does_not_return_a_connection_it_never_got` | on a timeout `putconn` is not called |
+
+## Busy database (`component/test_database_busy_handler.py`, component, 2)
+
+| Test | What it checks |
+|---|---|
+| `test_database_busy_error_gives_503_in_the_usual_error_format` | `503` and `{"detail": "Service is busy, try again later"}` |
+| `test_database_busy_error_is_logged_as_one_warning` | one `WARNING`, no `ERROR` with a traceback |
+
 ## End-to-end checks in CI
 
 The CI starts the stack with `docker compose up --build --wait` and calls it from outside with `curl` (steps in `.github/workflows/ci.yml`):
@@ -259,6 +281,7 @@ The CI starts the stack with `docker compose up --build --wait` and calls it fro
 | Rollback with real data | `FakeNotesRepository` has no transactions, so the cache tests check the cache, not the restored data |
 | That `RedisCache.set` passes the lifetime as `ex=` | invisible for a fake; an integration test with a real Redis would show it |
 | The whole chain with a broken Redis (`RedisCache` + failing client under the service) | each piece is tested alone (`RedisCache` never raises, the repository treats `None` as a miss), but not together |
+| Real pool (open at startup, size limit, `503` when exhausted, nothing leaks) | the fake pool cannot show it; it was checked by hand with ApacheBench and `pg_stat_activity` (see README, "Database connection pool") |
 | End-to-end cache checks in CI (second read from cache, Redis stopped) | the cache is verified by hand and with unit and component tests only |
 
 ## Cache scenarios and where they are tested
