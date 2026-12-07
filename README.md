@@ -14,6 +14,7 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 - Logging to stdout, level set by an environment variable
 - Health check `GET /api/health`: `200` when the database answers, `503` when it does not
 - Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
+- PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations) starts with one Docker Compose command
 - Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
 
@@ -184,6 +185,28 @@ The cache works in the Docker stack. `make run` starts only the API and no Redis
 
 How it is built, why a write cleans the cache after the commit, and why pages use a counter while notes use direct deletion: see [docs/architecture.md](docs/architecture.md#cache).
 
+## Database connection pool
+
+The app keeps a pool of PostgreSQL connections instead of opening a new one for every request. A request borrows a connection, uses it and gives it back; the connection stays open for the next request.
+
+- **Start and stop:** the pool is created closed, opened at startup and closed at shutdown (FastAPI `lifespan`). It opens `POSTGRES_POOL_MIN_SIZE` connections in the background, so the app starts even when the database is down.
+- **Under load** the pool grows up to `POSTGRES_POOL_MAX_SIZE` and never beyond it, so the app cannot take all connections of PostgreSQL (`max_connections`, 100 by default).
+- **No free connection:** a request waits at most `POSTGRES_POOL_TIMEOUT_SECONDS`, then the answer is `503` with `{"detail": "Service is busy, try again later"}` and a `WARNING` in the log. The app keeps serving the other requests.
+- **Giving back:** after every request (also after an error) the open transaction is rolled back and the connection returns to the pool. Writes are committed by the unit of work, never by the pool.
+- The health check opens its own short connection and does not use the pool, so it still tells the truth when the pool is full.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `POSTGRES_POOL_MIN_SIZE` | `2` | connections that stay open |
+| `POSTGRES_POOL_MAX_SIZE` | `10` | the most connections the app opens |
+| `POSTGRES_POOL_TIMEOUT_SECONDS` | `2.0` | how long a request waits for a free connection |
+
+Sizing: more connections are not faster. A common start is 5-20 per app instance; the sum over all instances must stay below `max_connections` of PostgreSQL (keep about 10 spare). `MIN_SIZE` must not be larger than `MAX_SIZE`, otherwise the app does not start.
+
+Checked by hand with ApacheBench (`ab -t 10 -c 20 http://localhost/api/notes`) and `pg_stat_activity`: the app held exactly `MAX_SIZE` connections under load and nothing leaked afterwards. With `MAX_SIZE=1` and a tiny timeout most requests got `503` and the app stayed alive.
+
+How it is built: see [docs/architecture.md](docs/architecture.md#connection-pool).
+
 ## API
  
 Base URL: `http://localhost/api` in the Docker stack (through Nginx), or `http://localhost:8000/api` with `make run`. Requests and responses use JSON.
@@ -253,7 +276,7 @@ Every error has the same format:
 | `404 Not Found` | no note with this id |
 | `422 Unprocessable Entity` | wrong type (for example a number instead of a string) or `limit`/`offset` out of range; FastAPI checks this before our code runs. The response is always `{"detail": "Invalid request data"}`; which field was wrong is only written to the log |
 | `500 Internal Server Error` | unexpected error; the response has no details, they are only written to the log |
-| `503 Service Unavailable` | `GET /api/health` only: the database does not answer |
+| `503 Service Unavailable` | `GET /api/health`: the database does not answer; any other route: no free database connection in time (`{"detail": "Service is busy, try again later"}`) |
  
 ## Logging
  
@@ -318,6 +341,7 @@ They cover:
 - request id handling in the middleware, including unsafe header values
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
 - the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
+- the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503`
 - the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
 The real database and Redis are checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside. Tests against a real Postgres and a real Redis are not written yet.
@@ -345,13 +369,14 @@ To be done next:
 - a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host
 - skip the access log line for the health route (now one line every 10 seconds)
 - backups of the `pgdata` volume; migrations only go forward
+- pgbouncer between the app and PostgreSQL when there are many app instances (the pool of one instance does not limit the others)
 - a password for Redis if it is ever shared with other services (now it is reachable only inside the `backend` network)
 
 ## Known limitations
  
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
 - While Redis is down, every call to the cache writes its own `WARNING` (up to three per request) and each one still tries to reach Redis. A circuit breaker (stop calling the cache for a few seconds after a failure and log once) would remove the noise and the extra work.
-- A request opens a database connection before it checks the cache, so a cache hit saves the SQL query but not the connection. A connection pool or a lazy connection would remove that cost.
+- A request borrows a pool connection at the start and holds it until the end, also on a cache hit, so a hit saves the SQL query but not the connection. A lazy connection (borrow it only at the first SQL) would free the pool on cache hits.
 - Ids that never exist are not cached, so repeated reads of them always reach the database.
 - Redis evicts the least recently used keys when it is full. If the generation counter is evicted, the pages start again from generation `0`; stale pages are then bounded by the entry lifetime.
  

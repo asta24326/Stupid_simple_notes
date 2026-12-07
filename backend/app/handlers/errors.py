@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
+from app.errors import DatabaseBusyError, EmptyTextError, NoteNotFoundError, TextTooLongError
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -43,10 +43,17 @@ def handle_unexpected_error(request: Request, error: Exception) -> JSONResponse:
     return build_error_response(500, "Internal server error")
 
 
+def handle_database_busy(request: Request, error: Exception) -> JSONResponse:
+    """No free database connection in time: 503, the client may retry later."""
+    logger.warning("Database is busy: %s (cause: %s)", error, error.__cause__)
+    return build_error_response(503, "Service is busy, try again later")
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """Tell the application which exception becomes which response."""
     app.add_exception_handler(EmptyTextError, handle_bad_text)
     app.add_exception_handler(TextTooLongError, handle_bad_text)
     app.add_exception_handler(NoteNotFoundError, handle_not_found)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
+    app.add_exception_handler(DatabaseBusyError, handle_database_busy)
     app.add_exception_handler(Exception, handle_unexpected_error)

@@ -26,3 +26,9 @@ class Settings(BaseSettings):
     # Logging level: only the listed strings are allowed (case-sensitive),
     # defaulting to "INFO".
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # Connection pool: min_size connections stay open, up to max_size under load;
+    # a request waits at most timeout seconds for a free connection.
+    postgres_pool_min_size: int = 2
+    postgres_pool_max_size: int = 10
+    postgres_pool_timeout_seconds: float = 2.0

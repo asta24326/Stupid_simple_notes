@@ -74,6 +74,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      POSTGRES_POOL_MIN_SIZE: ${POSTGRES_POOL_MIN_SIZE:-2}
+      POSTGRES_POOL_MAX_SIZE: ${POSTGRES_POOL_MAX_SIZE:-10}
+      POSTGRES_POOL_TIMEOUT_SECONDS: ${POSTGRES_POOL_TIMEOUT_SECONDS:-2.0}
       # ${NAME:-default} = take NAME from .env; if it is missing or empty, use the default (INFO)
       REDIS_HOST: redis
        # service name of Redis in the Compose network; app has no depends_on redis on purpose:

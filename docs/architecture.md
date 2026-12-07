@@ -41,7 +41,7 @@ the database repository (a decorator), so the service does not know that a cache
 
 ### Error mapping
 - **Files:** `backend/app/handlers/errors.py`
-- **Does:** translates domain errors into HTTP responses (`NoteNotFoundError` → 404, empty/too long text → 400, validation → 422, unexpected → 500), keeps one response format `{"detail": ...}`, logs client errors as WARNING and unexpected errors as ERROR with a traceback.
+- **Does:** translates domain errors into HTTP responses (`NoteNotFoundError` → 404, empty/too long text → 400, validation → 422, unexpected → 500), `DatabaseBusyError` (no free database connection in time) → 503, keeps one response format `{"detail": ...}`, logs client errors as WARNING and unexpected errors as ERROR with a traceback.
 - **Must not:** invent new business rules.
 
 ### Middleware
@@ -57,7 +57,7 @@ the database repository (a decorator), so the service does not know that a cache
 
 ### Application assembly (`main.py`)
 - **Files:** `backend/app/main.py`
-- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers.
+- **Does:** the only place that knows all parts. It creates `Settings`, the Redis client, the connection pool and the app (the pool is opened and closed by the `lifespan` function), registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers. `provide_notes_service` borrows a connection from the pool for one request, builds the layers on it and gives it back.
 - **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
 
 ### Service (business layer)
@@ -207,6 +207,35 @@ Why after the commit: before it, other readers still see the old data, so a clea
 
 `main.py` creates one Redis client at startup (it does not connect until used) and per request builds: `InvalidationList`, `CachedNotesRepository(DbNotesRepository, cache, ttl, list)`, `CacheInvalidationUnitOfWork(DbUnitOfWork, cache, list)`, `NotesService`. The repository and the unit of work **must share the same list**; the component test for the service catches a wiring mistake here.
 
+## Connection pool
+
+Before the pool every request opened a new PostgreSQL connection and closed it at the end, also when the answer came from the cache. Opening a connection costs more than a cache hit, and `max_connections` of PostgreSQL limits the whole API. A pool keeps ready connections and lends them.
+
+| Moment | What happens |
+|---|---|
+| import of `main.py` | the pool object is created with `open=False`: it connects to nothing (so imports and tests need no database) |
+| startup (`lifespan`, before `yield`) | `pool.open()` opens `MIN_SIZE` connections in the background |
+| a request | `provide_notes_service` calls `pool.getconn()`, builds the layers on the connection, `yield`s the service |
+| the end of a request (`finally`) | `connection.rollback()`, then `pool.putconn(connection)` |
+| shutdown (`lifespan`, after `yield`) | `pool.close()` |
+
+**No free connection.** `getconn()` waits `POSTGRES_POOL_TIMEOUT_SECONDS`, then raises `PoolTimeout`. `provide_notes_service` catches it and raises our own `DatabaseBusyError` (with `from error`, so the cause is kept); the error mapping answers `503` and logs one `WARNING` that includes the cause. The handlers never import the pool library.
+
+**Decisions**
+
+| Decision | Why |
+|---|---|
+| `getconn()` stands outside the `try/finally` | if it fails, there is no connection to give back; inside the `try` the `finally` would raise `UnboundLocalError` and hide the real error |
+| `rollback()` before `putconn()` | after `putconn` the connection belongs to the pool and another request may take it; a late rollback would cancel a stranger's transaction. A unit test checks the order |
+| `getconn`/`putconn` and an explicit `rollback()` instead of `with pool.connection()` | the `with` form commits at the end when no error happened; here only the unit of work commits, so the cache is cleaned exactly after the commit |
+| `open=False` plus `open()` in the `lifespan` | no connections at import; the pool lives exactly as long as the app |
+| the health check does not use the pool | it must answer even when the pool is exhausted |
+| `MAX_SIZE` default 10 | the usual start (5-20 per instance); the sum over all instances must stay below `max_connections` |
+
+Settings: `POSTGRES_POOL_MIN_SIZE` (2), `POSTGRES_POOL_MAX_SIZE` (10), `POSTGRES_POOL_TIMEOUT_SECONDS` (2.0). In Docker they are passed to the `app` service in `docker-compose.yml` (`${NAME:-default}`): Compose reads `.env` only for substitution, a variable that is not listed under `environment` never reaches the container.
+
+Extra connections are closed by the pool only after they stay idle for `max_idle` (10 minutes by default), so after a load peak the number of open connections stays high for a while.
+
 ## Where each decision lives
 
 | Decision | Layer |
@@ -225,6 +254,8 @@ Why after the commit: before it, other readers still see the old data, so a clea
 | "Can the app reach the database?" | DB check (`repositories/db/health.py`) |
 | `200` or `503` for the health route | Health handler |
 | Which real function fills which empty provider | `main.py` |
+| How many connections the app may open, how long a request waits | Pool settings (`config.py`), pool in `main.py` |
+| No free connection is a `503`, not a hang | `DatabaseBusyError` raised in `provide_notes_service`, mapped in Error mapping |
 | Who starts first, who waits | Compose `depends_on` conditions |
 | Who can reach the database | Compose networks |
 | What is visible from outside | Compose `ports` (only nginx) |
@@ -259,6 +290,8 @@ Each level speaks its own language: SQL results, domain errors, HTTP statuses.
 | Docker stack | not unit tests: CI starts it with Docker Compose and calls the API with `curl` from outside |
 | Migration runner | `tmp_path` + `monkeypatch` |
 | Redis cache | `RedisCache` on a fake client that holds data or fails on demand; `caplog` checks the `WARNING` |
+| Taking and giving back a pool connection | unit tests of `provide_notes_service` with a fake pool and a fake connection that write their calls into one list |
+| `503` for a busy pool | `TestClient` with a service provider that raises `DatabaseBusyError` |
 | Cached repository, invalidation list, cache unit of work | unit tests on `FakeNotesRepository` and `FakeRedisCache`; call counters show that the database was not asked |
 | Service with the cache layers | component test: the chain assembled as in `main.py`, only service methods called |
 | DB repository (SQL) | not covered yet (follow-up: tests against a real database) |
@@ -267,8 +300,8 @@ Tests are split by level into `backend/tests/unit/` and `backend/tests/component
 
 ## Not implemented yet
 
-Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing, connection pool.
+Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing.
 
-Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); the database connection is opened before the cache is asked, even on a hit; ids that never exist are not cached, so repeated reads of them reach the database.
+Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); a request holds a pool connection even on a cache hit (a lazy connection would free it); ids that never exist are not cached, so repeated reads of them reach the database.
 
 For the deployment side (image registry, HTTPS, secrets manager, several workers) see "Production notes" in the README.
