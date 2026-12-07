@@ -1,7 +1,8 @@
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 
-import psycopg
 from fastapi import FastAPI
+from psycopg_pool import ConnectionPool, PoolTimeout
 from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
@@ -10,6 +11,7 @@ from app.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWor
 from app.cache.invalidation_list import InvalidationList
 from app.cache.redis_cache import RedisCache
 from app.config import Settings
+from app.errors import DatabaseBusyError
 from app.handlers.errors import register_error_handlers
 from app.handlers.health_check_handler import healthcheck_database
 from app.handlers.health_check_handler import router as health_router
@@ -38,16 +40,40 @@ redis_client = Redis(
 )
 cache = RedisCache(redis_client)
 
+# One pool for the whole app. open=False: creating the object connects to nothing;
+# the lifespan below opens it at startup and closes it at shutdown.
+pool = ConnectionPool(
+    kwargs={
+        "host": settings.postgres_host,
+        "port": settings.postgres_port,
+        "dbname": settings.postgres_db,
+        "user": settings.postgres_user,
+        "password": settings.postgres_password,
+    },
+    min_size=settings.postgres_pool_min_size,
+    max_size=settings.postgres_pool_max_size,
+    timeout=settings.postgres_pool_timeout_seconds,
+    open=False,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Open the connection pool at startup and close it at shutdown."""
+    pool.open()
+    try:
+        yield
+    finally:
+        pool.close()
+
 
 def provide_notes_service() -> Iterator[NotesService]:
-    """Open a connection for one request, build the layers on it, close it afterwards"""
-    connection = psycopg.connect(
-        host=settings.postgres_host,
-        port=settings.postgres_port,
-        dbname=settings.postgres_db,
-        user=settings.postgres_user,
-        password=settings.postgres_password,
-    )
+    """Borrow a connection from the pool for one request, build the layers on it, return it afterwards"""
+    try:
+        connection = pool.getconn()
+    except PoolTimeout as error:
+        raise DatabaseBusyError("No free database connection") from error
+
     try:
         invalidation_list = InvalidationList()
         repository = CachedNotesRepository(
@@ -56,7 +82,8 @@ def provide_notes_service() -> Iterator[NotesService]:
         unit_of_work = CacheInvalidationUnitOfWork(DbUnitOfWork(connection), cache, invalidation_list)
         yield NotesService(repository, unit_of_work)
     finally:
-        connection.close()
+        connection.rollback()
+        pool.putconn(connection)
 
 
 def provide_database_healthcheck() -> bool:
@@ -64,7 +91,7 @@ def provide_database_healthcheck() -> bool:
     return is_database_available(settings)
 
 
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 
 
 register_error_handlers(app)
