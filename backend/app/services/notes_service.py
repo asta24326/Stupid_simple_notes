@@ -1,9 +1,9 @@
 import logging
 
+from app.abstract_unit_of_work import AbstractUnitOfWork
 from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
 from app.models.note import Note
-from app.repositories.notes_interface import NotesRepositoryInterface
-from app.unit_of_work_interface import UnitOfWorkInterface
+from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 logger: logging.Logger = logging.getLogger(__name__)
 MAX_TEXT_LENGTH = 10000
@@ -17,7 +17,7 @@ class NotesService:
     Validates the Note text, delegates storage to a Repository and reports
     problems with domain errors. Knows nothing about HTTP and SQL"""
 
-    def __init__(self, repository: NotesRepositoryInterface, unit_of_work: UnitOfWorkInterface) -> None:
+    def __init__(self, repository: NotesRepositoryInterface, unit_of_work: AbstractUnitOfWork) -> None:
         """Take the storage and the transaction boundary from outside (dependency injection)"""
         self._repository = repository
         self._unit_of_work = unit_of_work

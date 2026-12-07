@@ -1,8 +1,9 @@
 from datetime import datetime
 
+from app.abstract_unit_of_work import AbstractUnitOfWork
+from app.cache.cache_interface import CacheInterface
 from app.models.note import Note
-from app.repositories.notes_interface import NotesRepositoryInterface
-from app.unit_of_work_interface import UnitOfWorkInterface
+from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 
 class FakeNotesRepository(NotesRepositoryInterface):
@@ -12,14 +13,18 @@ class FakeNotesRepository(NotesRepositoryInterface):
         """Start with an empty store and ids from 1, like a fresh table"""
         self._notes: list[Note] = []
         self._next_id = 1
+        self.get_note_call = 0
+        self.list_notes_call = 0
 
     def list_notes(self, limit: int, offset: int) -> list[Note]:
         """Return all notes, newest first (a copy, so tests cannot corrupt the store). list() - creates a new list"""
+        self.list_notes_call += 1
         newest_first = list(reversed(self._notes))
         return newest_first[offset : offset + limit]
 
     def get_note(self, note_id: int) -> Note:
         """Return one stored note; None if there is no such note"""
+        self.get_note_call += 1
         for note in self._notes:
             if note.id == note_id:
                 return note
@@ -60,7 +65,7 @@ class FakeNotesRepository(NotesRepositoryInterface):
         return deleted_ids
 
 
-class FakeUnitOfWork(UnitOfWorkInterface):
+class FakeUnitOfWork(AbstractUnitOfWork):
     """Counts commits and rollbacks, so tests can check them without a database."""
 
     def __init__(self) -> None:
@@ -75,3 +80,30 @@ class FakeUnitOfWork(UnitOfWorkInterface):
     def rollback(self) -> None:
         """Remember that the block was rolled back"""
         self.rollbacks += 1
+
+
+class FakeRedisCache(CacheInterface):
+    """In-memory cache for tests: same contract as Redis, but a plain dict with no expiration time."""
+
+    def __init__(self) -> None:
+        """Start empty, like a real Redis cache."""
+        self._data: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        """Return the note stored string, or None if key is missing."""
+        return self._data.get(key)
+
+    def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        """Adds key and value to memory. The lifetime is ignored: test check logic, not Redis clock."""
+        self._data[key] = value
+
+    def delete(self, *keys: str) -> None:
+        """Remove the keys; missing keys are ignored, as in Redis."""
+        for key in keys:
+            self._data.pop(key, None)
+
+    def increment(self, key: str) -> int:
+        """Add 1 to the number under the key (a missing key counts as 0) and return it."""
+        new_value = int(self._data.get(key, "0")) + 1
+        self._data[key] = str(new_value)
+        return new_value

@@ -26,7 +26,7 @@
 # ============================================================
 
 # Targets are commands, not files: always run them
-.PHONY: setup db run fix lint test check migrate
+.PHONY: setup dc db run fix lint test check migrate
 
 # Put the project venv first in PATH for every command that make runs,
 # so python3 is the venv's python3 and no manual activation is needed
@@ -37,6 +37,10 @@ setup:
 	python3 -m venv backend/.venv
 	python3 -m pip install -r backend/requirements-dev.txt
 	git config core.hooksPath .githooks
+
+# Start whole docker compose network
+dc:
+	docker compose up -d --build --wait
 
 # Start the PostgreSQL container
 db:

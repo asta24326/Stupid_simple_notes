@@ -13,13 +13,15 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 - Request id on every request (`X-Request-Id`), visible in the response and in every log line
 - Logging to stdout, level set by an environment variable
 - Health check `GET /api/health`: `200` when the database answers, `503` when it does not
-- The whole stack (Nginx, FastAPI, PostgreSQL, migrations) starts with one Docker Compose command
-- Unit tests for the service, the HTTP layer, the middleware, the health check and the logging setup
+- Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
+- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations) starts with one Docker Compose command
+- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
 
 ## Architecture
  
 ```
-Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ PostgreSQL
+Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
+                                                              └─────────▶ PostgreSQL (on a miss)
               │
               └── middleware: request id, one log line per request
 ```
@@ -28,8 +30,9 @@ Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repos
 |---|---|
 | `handlers` | HTTP only: routes, status codes, mapping domain errors to responses |
 | `services` | business rules: text validation, log events. Knows nothing about HTTP or SQL |
-| `repositories` | storage behind an interface; the real one talks to PostgreSQL |
-| `unit of work` | transaction boundary (`repositories/db/unit_of_work.py`): commit on success, rollback on error |
+| `repositories` | storage behind an interface; the real one talks to PostgreSQL, and a cached one in front of it reads through Redis |
+| `cache` | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/cache/`) |
+| `unit of work` | transaction boundary (`repositories/db/unit_of_work.py`): commit on success, rollback on error; a wrapper cleans the cache only after the commit |
  
 Each layer depends on the next one only through an interface, so the tests replace the database with in-memory fakes.
  
@@ -38,15 +41,18 @@ backend/
   app/
     handlers/          routes, error handlers, middleware
     services/          NotesService (business rules)
-    repositories/      repository interface and PostgreSQL implementation
+    repositories/      repository interface, PostgreSQL implementation and the cached repository
+    cache/             cache contract, Redis cache, list of planned changes, cache unit of work
     models/            Note
     errors.py          domain errors (empty text, text too long, note not found)
-    unit_of_work_interface.py  interface of the transaction boundary
+    abstract_unit_of_work.py  interface of the transaction boundary
     config.py          settings from environment variables
     logging_config.py  logging setup (dictConfig) and the request id filter
     request_context.py request id storage (ContextVar) and validation
     main.py            application assembly
   tests/
+    unit/              one class at a time, dependencies replaced by fakes
+    component/         several layers together on fakes (handlers, service with the cache)
 ```
  
 ## Run the whole stack in Docker
@@ -62,7 +68,8 @@ The app is at http://localhost (Nginx, port 80). Stop it with `docker compose do
 
 ```
 Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
-                                         ▲
+                            │            ▲
+                            └─▶ redis    │
                              migrate ────┘  (runs once, then exits)
 ```
 
@@ -72,10 +79,11 @@ Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
 | `app` | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200` |
 | `migrate` | one-shot job from the same image: `python -m app.migrate`, then it exits |
 | `db` | PostgreSQL 16, data in the volume `pgdata` |
+| `redis` | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk |
 
-**Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`.
+**Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`. `app` does not wait for `redis`: the cache is optional.
 
-**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db). `backend` is `internal`: nothing outside can reach it. Nginx is not in `backend`, so it cannot reach the database, and only port 80 is published.
+**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db, redis). `backend` is `internal`: nothing outside can reach it. Nginx is not in `backend`, so it cannot reach the database, and only port 80 is published.
 
 **Settings:** database user, password and name come from `.env`. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
 
@@ -155,6 +163,26 @@ purge (physical removal of old rows) has to be done separately.
 (1 to 100 ids) deletes all of them in one transaction: if any id does not
 exist, the answer is `404` and nothing is deleted. `POST` is used because
 `DELETE` with a body is not reliable through proxies.
+
+## Cache
+
+Reads of a note or a page of the list go to Redis first. On a miss the app reads PostgreSQL and stores the answer for `CACHE_TTL_SECONDS` (60 by default). The database stays the source of truth.
+
+- **Keys:** `notes:v1:note:{id}` for a note, `notes:v1:page:gen={generation}:{limit}:{offset}` for a page. `v1` is the format version.
+- **Writes** (create, update, delete, batch delete) change the database first. Only **after a successful commit** the app deletes the keys of the changed notes and moves the "generation" counter, which retires every cached page at once. A rollback leaves the cache as it was.
+- **Not cached:** a note that does not exist. An empty page is cached.
+- **Redis is optional:** when it is down or slow (timeout 0.2 s, no retries) the cache logs a `WARNING` and every request is answered from the database. A damaged entry in the cache is treated as a miss and rewritten.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REDIS_HOST` | `localhost` (`redis` in Compose) | where Redis is |
+| `REDIS_PORT` | `6379` | its port |
+| `CACHE_TTL_SECONDS` | `60` | how long an entry lives |
+| `REDIS_TIMEOUT_SECONDS` | `0.2` | timeout for connecting to and waiting for Redis |
+
+The cache works in the Docker stack. `make run` starts only the API and no Redis is published to your computer, so locally it runs without the cache (and writes the warnings). To watch the cache in the stack: `docker compose exec redis redis-cli MONITOR`, then call the API.
+
+How it is built, why a write cleans the cache after the commit, and why pages use a counter while notes use direct deletion: see [docs/architecture.md](docs/architecture.md#cache).
 
 ## API
  
@@ -267,20 +295,34 @@ Note text and other user data are never written to the log.
 Setup lives in `backend/app/logging_config.py`. It is called once at startup and is safe to call again: it replaces the handlers instead of adding new ones.
  
 ## Tests
- 
+
 ```bash
-make test
+make test    # all tests
+make check   # lint, format check and tests
 ```
- 
-The tests do not need a database: the service and the HTTP layer run on in-memory fakes. They cover:
- 
+
+The tests do not need a database or Redis. They are split by level:
+
+| Level | Folder | What is real | What is replaced |
+|---|---|---|---|
+| Unit | `backend/tests/unit/` | one class | everything it depends on (fakes) |
+| Component | `backend/tests/component/` | several layers together (handlers, or the service with the cache layers) | PostgreSQL and Redis (in-memory fakes) |
+| End-to-end | CI | the whole Docker stack | nothing |
+
+Run one level from `backend/`: `python -m pytest tests/unit` or `python -m pytest tests/component`.
+
+They cover:
+
 - the service rules, commits and rollbacks of the unit of work
 - every HTTP status of the API
 - request id handling in the middleware, including unsafe header values
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
 - the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
+- the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
-The real database is checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside.
+The real database and Redis are checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside. Tests against a real Postgres and a real Redis are not written yet.
+
+Every test with what it checks, and the gaps: [docs/tests.md](docs/tests.md).
 
 ## Production notes
 
@@ -303,8 +345,13 @@ To be done next:
 - a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host
 - skip the access log line for the health route (now one line every 10 seconds)
 - backups of the `pgdata` volume; migrations only go forward
+- a password for Redis if it is ever shared with other services (now it is reachable only inside the `backend` network)
 
 ## Known limitations
  
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
+- While Redis is down, every call to the cache writes its own `WARNING` (up to three per request) and each one still tries to reach Redis. A circuit breaker (stop calling the cache for a few seconds after a failure and log once) would remove the noise and the extra work.
+- A request opens a database connection before it checks the cache, so a cache hit saves the SQL query but not the connection. A connection pool or a lazy connection would remove that cost.
+- Ids that never exist are not cached, so repeated reads of them always reach the database.
+- Redis evicts the least recently used keys when it is full. If the generation counter is evicted, the pages start again from generation `0`; stale pages are then bounded by the entry lifetime.
  

@@ -1,6 +1,6 @@
 # Architecture
 
-Layered backend: **handler → service → repository interface → DB repository → PostgreSQL**.
+Layered backend: **handler → service → repository interface → (cache →) DB repository → PostgreSQL**.
 Each layer knows only about the layer below it, never the other way round.
 
 ```
@@ -11,21 +11,25 @@ Handler (FastAPI routes, schemas, error mapping, middleware)
   │  calls
   ▼
 Service (business rules, transaction boundary)
-  │  depends on the interface, not on Postgres
+  │  depends on the interface, not on Postgres or Redis
   ▼
-NotesRepository (abstract interface)
+NotesRepositoryInterface (abstract interface)
   ▲  implemented by
   │
+CachedNotesRepository ──► CacheInterface ◄── RedisCache ──► Redis
+  │  on a miss asks the repository it wraps
+  ▼
 DbNotesRepository (SQL, psycopg)  ──►  PostgreSQL
 ```
 
 Service depends on the **interface** (Dependency Inversion), so tests can plug in
-`FakeNotesRepository` and run without a database.
+`FakeNotesRepository` and run without a database. `CachedNotesRepository` has the same interface as
+the database repository (a decorator), so the service does not know that a cache exists.
 
 ## Layers
 
 ### Handler (transport layer)
-- **Files:** `backend/app/handlers/notes.py`
+- **Files:** `backend/app/handlers/notes_handler.py`
 - **Does:** receives the HTTP request, gets already validated data, calls the service, returns status code and body.
 - **Must not:** contain business rules, SQL, or decide transaction boundaries.
 - **Rule of thumb:** a route function is a few lines: call the service, return the result.
@@ -53,11 +57,11 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 
 ### Application assembly (`main.py`)
 - **Files:** `backend/app/main.py`
-- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `check_database` → `provide_database_check`) through `dependency_overrides`, and includes the routers.
+- **Does:** the only place that knows all parts. It creates `Settings` and the app, registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers.
 - **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
 
 ### Service (business layer)
-- **Files:** `backend/app/services/notes.py`
+- **Files:** `backend/app/services/notes_service.py`
 - **Does:**
   - business rules (text is not empty, note must exist, batch size, duplicates);
   - raises domain errors (`NoteNotFoundError`, validation errors);
@@ -66,18 +70,34 @@ Service depends on the **interface** (Dependency Inversion), so tests can plug i
 - **Must not:** know about HTTP (status codes, `Request`) or SQL.
 
 ### Repository interface
-- **Files:** `backend/app/repositories/notes_interface.py`
+- **Files:** `backend/app/repositories/notes_repository_interface.py`
 - **Does:** the contract: which storage operations exist and what they return.
 - **Returns facts, not decisions:** `None`, `bool`, list of ids.
 - **Must not:** contain implementation.
 
 ### DB repository (data access layer)
-- **Files:** `backend/app/repositories/db/notes.py`
+- **Files:** `backend/app/repositories/db/notes_repository.py`
 - **Does:** SQL with psycopg, mapping rows to `Note`, soft delete filter `deleted_at IS NULL`, batch operations in one query (`id = ANY(%s)`).
 - **Must not:** raise domain errors, call `commit`, or know about HTTP.
 
+### Cached repository (cache layer)
+- **Files:** `backend/app/repositories/cached_notes_repository.py`
+- **Does:** implements the same interface as the DB repository and wraps it. Reads go through the cache (cache-aside): look in the cache, on a miss read the wrapped repository and store the answer. Writes go to the wrapped repository and only **plan** which cache entries become stale.
+- **Must not:** contain SQL or Redis calls (it talks to the `CacheInterface`), clear the cache before the commit, or raise because of the cache.
+
+### Cache contract and Redis cache
+- **Files:** `backend/app/cache/cache_interface.py`, `backend/app/cache/redis_cache.py`
+- **Does:** `CacheInterface` is the contract (`get`, `set` with a lifetime, `delete`, `increment`, all on strings). `RedisCache` implements it with the `redis` client and **never raises**: a Redis error is logged as `WARNING` and looks like a miss (`None`).
+- **Must not:** know about notes.
+
+### Invalidation list and cache unit of work
+- **Files:** `backend/app/cache/invalidation_list.py`, `backend/app/cache/cache_invalidation_unit_of_work.py`
+- **Does:** `InvalidationList` is a notebook of planned cache changes (keys to delete, counters to increment). `CacheInvalidationUnitOfWork` wraps the real unit of work: `commit` commits the database first and only then applies the notebook; `rollback` rolls back and forgets the notebook.
+- **Must not:** apply anything before the commit succeeded.
+
 ### Unit of Work
-- **Does:** one transaction per business operation: `commit` on success, `rollback` if an exception leaves the `with` block.
+- **Files:** `backend/app/abstract_unit_of_work.py` (the contract), `backend/app/repositories/db/unit_of_work.py` (database)
+- **Does:** one transaction per business operation: `commit` on success, `rollback` if an exception leaves the `with` block. `__enter__` and `__exit__` are written once in `AbstractUnitOfWork`; `commit` and `rollback` are implemented by the database unit of work and by the cache wrapper.
 - **Must not:** know the business meaning of the operation.
 
 ### Domain
@@ -103,7 +123,8 @@ nginx ──────────────► serves frontend/ (static fil
   │  /api/  http://app:8000
   ▼
 app (FastAPI, Uvicorn) ──► db (PostgreSQL)
-                             ▲
+  │                          ▲
+  └──► redis (cache)         │
 migrate (one-shot) ──────────┘
 ```
 
@@ -113,16 +134,78 @@ migrate (one-shot) ──────────┘
 | `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
 | `migrate` | `notes-app` (the same image) | runs `python -m app.migrate` and exits; its command replaces the default `CMD` |
 | `db` | `postgres:16` | data in the volume `pgdata`; healthy when `pg_isready` succeeds |
+| `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
 
-**Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema.
+**Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema. `app` does **not** wait for `redis` on purpose: the cache is optional and the app must work without it.
 
-**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db). `backend` is `internal: true`, so nothing outside can reach it, and nginx cannot reach the database. `app` sits in both and is the only bridge.
+**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db, redis). `backend` is `internal: true`, so nothing outside can reach it, and nginx cannot reach the database. `app` sits in both and is the only bridge.
 
 **Configuration:** one `.env` serves two worlds. Database user, password and name come from it. The host differs (`localhost` for `make run`, `db` inside Compose), so Compose sets `POSTGRES_HOST=db` itself.
 
 **Local development:** `docker-compose.override.yml` is merged automatically and publishes the database on `127.0.0.1:5432` (through an extra normal network, because an internal one cannot publish ports). CI and production use `docker compose -f docker-compose.yml`, which ignores it.
 
 **Image:** pinned `python:3.14-slim`, dependencies installed before the code is copied (layer cache), non-root user, `CMD` in exec form so the process receives the stop signal. `.dockerignore` is an allowlist: only `backend/requirements.txt`, `backend/app` and `db/migrations` enter the image, never `.env`.
+
+## Cache
+
+Redis keeps copies of notes so repeated reads skip the database. The database stays the source of truth: the cache only makes reads faster and may be empty, stale for a short time, or down.
+
+### Keys
+
+| Key | What lies under it |
+|---|---|
+| `notes:v1:note:{id}` | one note as JSON |
+| `notes:v1:page:gen={generation}:{limit}:{offset}` | one page of the list as JSON |
+| `notes:v1:page_generation` | a counter: the current "generation" of all pages |
+
+`v1` is the format version: bump it when the stored JSON changes, so old entries are never read as the new format. A missing counter counts as generation `0`.
+
+### Read (cache-aside)
+
+1. Ask the cache. A hit returns the stored note or page.
+2. A miss (or a damaged entry, or a Redis failure) asks the database repository.
+3. The answer is stored in the cache with a lifetime (`CACHE_TTL_SECONDS`) and returned.
+
+A missing note (`None`) is **not** cached; an empty page **is** (it is a normal answer, and a write moves the generation, so it does not stay wrong).
+
+### Write (invalidation after the commit)
+
+```
+service: with unit_of_work:
+           repository.update_note(...)        → real SQL, plus a note in the InvalidationList
+         (end of the block, no exception)
+           commit the database                → the data is saved
+           apply the InvalidationList         → delete the note key, increment page_generation
+```
+
+| Operation | Planned in the list |
+|---|---|
+| create | increment `page_generation` |
+| update, delete (when something changed) | delete the key of the note, increment `page_generation` |
+| batch delete | delete the keys of the really deleted notes, increment `page_generation` once |
+
+Why after the commit: before it, other readers still see the old data, so a cleaned cache would be refilled with the old value. Why a counter for pages: the pages of a list have unknown keys (any `limit` and `offset`), so instead of deleting them all the app moves to a new generation and the old pages are never read again and expire by themselves. A note key is known exactly, so it is deleted directly. A rollback clears the list, so the cache stays as it was. Reads have no unit of work.
+
+### Failures
+
+| Situation | What happens |
+|---|---|
+| Redis down or slow | `RedisCache` logs a `WARNING` and answers as a miss or does nothing; the request goes on with the database. The client has short timeouts (`REDIS_TIMEOUT_SECONDS`, default `0.2`) and no retries |
+| a damaged entry (not valid JSON, missing field) | treated as a miss: warning, read from the database, entry rewritten |
+| the app is down between the commit and the cache cleaning | the entry stays stale until its lifetime ends (the safety net) |
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REDIS_HOST` | `localhost` (`redis` in Compose) | where Redis is |
+| `REDIS_PORT` | `6379` | its port |
+| `CACHE_TTL_SECONDS` | `60` | how long an entry lives |
+| `REDIS_TIMEOUT_SECONDS` | `0.2` | timeout for connecting to and waiting for Redis |
+
+### Assembly
+
+`main.py` creates one Redis client at startup (it does not connect until used) and per request builds: `InvalidationList`, `CachedNotesRepository(DbNotesRepository, cache, ttl, list)`, `CacheInvalidationUnitOfWork(DbUnitOfWork, cache, list)`, `NotesService`. The repository and the unit of work **must share the same list**; the component test for the service catches a wiring mistake here.
 
 ## Where each decision lives
 
@@ -133,6 +216,10 @@ migrate (one-shot) ──────────┘
 | Which ids were really deleted | DB repository (fact) |
 | "Not all ids deleted, so roll back everything" | Service (raises inside `with`) |
 | Commit / rollback | Unit of Work |
+| Read through the cache, what to store | Cached repository |
+| Which cache entries a write makes stale | Cached repository (plans in the `InvalidationList`) |
+| When the planned changes run (only after a successful commit) | Cache unit of work |
+| A Redis failure must not break a request | `RedisCache` |
 | 404 / 400 / 422 / 500 | Error mapping |
 | SQL text | DB repository |
 | "Can the app reach the database?" | DB check (`repositories/db/health.py`) |
@@ -171,10 +258,17 @@ Each level speaks its own language: SQL results, domain errors, HTTP statuses.
 | Database check | `monkeypatch` replaces `psycopg.connect` with a fake connection; `caplog` checks the `WARNING` |
 | Docker stack | not unit tests: CI starts it with Docker Compose and calls the API with `curl` from outside |
 | Migration runner | `tmp_path` + `monkeypatch` |
+| Redis cache | `RedisCache` on a fake client that holds data or fails on demand; `caplog` checks the `WARNING` |
+| Cached repository, invalidation list, cache unit of work | unit tests on `FakeNotesRepository` and `FakeRedisCache`; call counters show that the database was not asked |
+| Service with the cache layers | component test: the chain assembled as in `main.py`, only service methods called |
 | DB repository (SQL) | not covered yet (follow-up: tests against a real database) |
+
+Tests are split by level into `backend/tests/unit/` and `backend/tests/component/`. The full list with what each test checks is in [docs/tests.md](tests.md).
 
 ## Not implemented yet
 
-Authentication and authorization, mappers between entities and DTOs, cache, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing, connection pool.
+Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing, connection pool.
+
+Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); the database connection is opened before the cache is asked, even on a hit; ids that never exist are not cached, so repeated reads of them reach the database.
 
 For the deployment side (image registry, HTTPS, secrets manager, several workers) see "Production notes" in the README.

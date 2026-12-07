@@ -21,6 +21,23 @@ services:
     networks:
       - backend
 
+  redis:
+    image: redis:8.12-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    # maxmemory 64mb = hard memory limit: a cache must never grow without a bound
+    # allkeys-lru = when full, delete the least recently used key (any key), instead of refusing writes
+    # --save "" = no snapshots to disk: losing a cache costs only speed
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      # redis-cli ping answers PONG and exits 0 when the server works: Docker reads that as healthy
+    networks:
+      - backend
+      # backend only and no ports: Redis has no password by default, so nobody outside may reach it
+    restart: unless-stopped
+
   # ----- Migrate service (one-shot: applies SQL migrations and exits)
   migrate:
     build:
@@ -58,6 +75,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # ${NAME:-default} = take NAME from .env; if it is missing or empty, use the default (INFO)
+      REDIS_HOST: redis
+       # service name of Redis in the Compose network; app has no depends_on redis on purpose:
+      # it must start and work even when Redis is down (as the cache is optional)
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]

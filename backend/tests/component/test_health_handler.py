@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.handlers.errors import register_error_handlers
-from app.handlers.health import check_database, router
+from app.handlers.health_check_handler import healthcheck_database, router
 
 
 def database_is_up() -> bool:
@@ -20,7 +20,7 @@ def build_client(fake_check) -> TestClient:
     app = FastAPI()
     register_error_handlers(app)
 
-    app.dependency_overrides[check_database] = fake_check
+    app.dependency_overrides[healthcheck_database] = fake_check
     app.include_router(router)
 
     return TestClient(app)

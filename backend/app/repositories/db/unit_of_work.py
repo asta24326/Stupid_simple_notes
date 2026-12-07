@@ -1,9 +1,9 @@
 import psycopg
 
-from app.unit_of_work_interface import UnitOfWorkInterface
+from app.abstract_unit_of_work import AbstractUnitOfWork
 
 
-class DbUnitOfWork(UnitOfWorkInterface):
+class DbUnitOfWork(AbstractUnitOfWork):
     """Commits or rolls back the transaction of one database connection"""
 
     def __init__(self, connection: psycopg.Connection) -> None:

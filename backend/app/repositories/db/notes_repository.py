@@ -1,7 +1,7 @@
 import psycopg
 
 from app.models.note import Note
-from app.repositories.notes_interface import NotesRepositoryInterface
+from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 
 class DbNotesRepository(NotesRepositoryInterface):
