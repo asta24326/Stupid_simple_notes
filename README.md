@@ -351,7 +351,7 @@ To be done next:
  
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
 - While Redis is down, every call to the cache writes its own `WARNING` (up to three per request) and each one still tries to reach Redis. A circuit breaker (stop calling the cache for a few seconds after a failure and log once) would remove the noise and the extra work.
-- A request opens a database connection before it checks the cache, so a cache hit saves the SQL query but not the connection. A connection pool or a lazy connection would remove that cost.
+- Every request opens a new PostgreSQL connection (there is no pool), also on a cache hit, so a hit saves the SQL query but not the connection. A connection pool is planned in a separate issue (19).
 - Ids that never exist are not cached, so repeated reads of them always reach the database.
 - Redis evicts the least recently used keys when it is full. If the generation counter is evicted, the pages start again from generation `0`; stale pages are then bounded by the entry lifetime.
  

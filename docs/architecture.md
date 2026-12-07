@@ -269,6 +269,6 @@ Tests are split by level into `backend/tests/unit/` and `backend/tests/component
 
 Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing, connection pool.
 
-Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); the database connection is opened before the cache is asked, even on a hit; ids that never exist are not cached, so repeated reads of them reach the database.
+Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); every request opens a new database connection (there is no pool), even on a cache hit; a connection pool is planned in issue 19; ids that never exist are not cached, so repeated reads of them reach the database.
 
 For the deployment side (image registry, HTTPS, secrets manager, several workers) see "Production notes" in the README.
