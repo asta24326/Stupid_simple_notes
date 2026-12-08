@@ -5,6 +5,7 @@ from datetime import datetime
 
 from app.cache.cache_interface import CacheInterface
 from app.cache.invalidation_list import InvalidationList
+from app.metrics.metrics_interface import MetricsInterface
 from app.models.note import Note
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
@@ -68,6 +69,7 @@ class CachedNotesRepository(NotesRepositoryInterface):
         cache: CacheInterface,
         ttl_seconds: int,
         invalidation_list: InvalidationList,
+        metrics: MetricsInterface,
     ) -> None:
         """Take the real repository, the cache, the lifetime of an entry
         and the shared list of planned invalidations."""
@@ -75,6 +77,7 @@ class CachedNotesRepository(NotesRepositoryInterface):
         self._cache = cache
         self._ttl_seconds = ttl_seconds
         self._invalidation_list = invalidation_list
+        self._metrics = metrics
 
     def list_notes(self, limit: int, offset: int) -> list[Note]:
         """Return a page of notes from the cache; on a miss read it from the real repository and cache it."""
@@ -89,11 +92,14 @@ class CachedNotesRepository(NotesRepositoryInterface):
         cached = self._cache.get(page_key)
         if cached is not None:
             try:
-                return _notes_from_json(cached)
+                notes = _notes_from_json(cached)
+                self._metrics.increment("cache.hit")
+                return notes
             except (ValueError, KeyError, TypeError):
                 logger.warning("Cache entry %s is damaged, reading from the database", page_key)
 
         # if not in cache - go to real repository and cache after
+        self._metrics.increment("cache.miss")
         notes = self._repository.list_notes(limit, offset)
         self._cache.set(page_key, _notes_to_json(notes), self._ttl_seconds)
         return notes
@@ -105,10 +111,13 @@ class CachedNotesRepository(NotesRepositoryInterface):
         cached = self._cache.get(key)
         if cached is not None:
             try:
-                return _note_from_json(cached)
+                note = _note_from_json(cached)
+                self._metrics.increment("cache.hit")
+                return note
             except (ValueError, KeyError, TypeError):
                 logger.warning("Cache entry %s is damaged, reading from the database", key)
 
+        self._metrics.increment("cache.miss")
         note = self._repository.get_note(note_id)
         if note is not None:
             self._cache.set(key, _note_to_json(note), self._ttl_seconds)
