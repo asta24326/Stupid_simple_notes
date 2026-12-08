@@ -5,7 +5,7 @@ from app.cache.invalidation_list import InvalidationList
 from app.errors import NoteNotFoundError
 from app.repositories.cached_notes_repository import CachedNotesRepository
 from app.services.notes_service import NotesService
-from tests.fakes import FakeNotesRepository, FakeRedisCache, FakeUnitOfWork
+from tests.fakes import FakeMetrics, FakeNotesRepository, FakeRedisCache, FakeUnitOfWork
 
 
 def test_update_note_makes_the_next_get_note_return_the_new_text():
@@ -13,9 +13,9 @@ def test_update_note_makes_the_next_get_note_return_the_new_text():
     repository = FakeNotesRepository()
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     unit_of_work = CacheInvalidationUnitOfWork(FakeUnitOfWork(), cache, invalidation_list)
-    service = NotesService(cached_repository, unit_of_work)
+    service = NotesService(cached_repository, unit_of_work, FakeMetrics())
     created_note = service.create_note("old")
     service.get_note(created_note.id)
 
@@ -31,9 +31,9 @@ def test_create_note_makes_the_next_list_notes_include_the_new_note():
     repository = FakeNotesRepository()
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     unit_of_work = CacheInvalidationUnitOfWork(FakeUnitOfWork(), cache, invalidation_list)
-    service = NotesService(cached_repository, unit_of_work)
+    service = NotesService(cached_repository, unit_of_work, FakeMetrics())
     service.create_note("old")
     service.list_notes()
 
@@ -49,9 +49,9 @@ def test_delete_notes_with_a_missing_id_leaves_the_cache_as_it_was():
     repository = FakeNotesRepository()
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     unit_of_work = CacheInvalidationUnitOfWork(FakeUnitOfWork(), cache, invalidation_list)
-    service = NotesService(cached_repository, unit_of_work)
+    service = NotesService(cached_repository, unit_of_work, FakeMetrics())
     first_note = service.create_note("first")
     service.create_note("second")
     service.get_note(first_note.id)

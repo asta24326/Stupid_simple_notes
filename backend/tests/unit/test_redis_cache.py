@@ -3,6 +3,7 @@ import logging
 from redis.exceptions import RedisError
 
 from app.cache.redis_cache import RedisCache
+from tests.fakes import FakeMetrics
 
 
 class FakeRedisClient:
@@ -51,7 +52,7 @@ class FakeRedisClient:
 def test_set_returns_none_after_data_set():
     data: dict[str, str] = {}
     fake_redis_client = FakeRedisClient(data)
-    redis_cache = RedisCache(fake_redis_client)
+    redis_cache = RedisCache(fake_redis_client, FakeMetrics())
 
     assert redis_cache.set("test_key", "test_value", 0) is None
     assert data["test_key"] == "test_value"
@@ -61,7 +62,7 @@ def test_set_logs_warning(caplog):
     data: dict[str, str] = {}
     error = RedisError("connection lost")
     fake_redis_client = FakeRedisClient(data, error)
-    redis_cache = RedisCache(fake_redis_client)
+    redis_cache = RedisCache(fake_redis_client, FakeMetrics())
 
     with caplog.at_level(logging.WARNING):
         redis_cache.set("test_key", "test_value", 0)
@@ -72,7 +73,7 @@ def test_set_logs_warning(caplog):
 
 def test_get_returns_the_value_stored_in_redis():
     """The value that lies in the client under the key is returned unchanged."""
-    cache = RedisCache(FakeRedisClient({"test_key": "test_value"}))
+    cache = RedisCache(FakeRedisClient({"test_key": "test_value"}), FakeMetrics())
 
     result = cache.get("test_key")
 
@@ -81,7 +82,7 @@ def test_get_returns_the_value_stored_in_redis():
 
 def test_get_returns_none_when_the_key_is_missing():
     """A key that is not in the client is a normal miss: None, and nothing is logged."""
-    cache = RedisCache(FakeRedisClient())
+    cache = RedisCache(FakeRedisClient(), FakeMetrics())
 
     result = cache.get("test_key")
 
@@ -90,7 +91,7 @@ def test_get_returns_none_when_the_key_is_missing():
 
 def test_get_returns_none_and_warns_when_redis_fails(caplog):
     """A Redis failure does not escape: the cache answers None and logs one WARNING with the reason."""
-    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")))
+    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")), FakeMetrics())
 
     with caplog.at_level(logging.WARNING):
         result = cache.get("test_key")
@@ -104,7 +105,7 @@ def test_get_returns_none_and_warns_when_redis_fails(caplog):
 def test_delete_removes_the_given_keys_and_keeps_the_others():
     """Only the named keys disappear from the client."""
     data = {"first": "1", "second": "2", "third": "3"}
-    cache = RedisCache(FakeRedisClient(data))
+    cache = RedisCache(FakeRedisClient(data), FakeMetrics())
 
     cache.delete("first", "second")
 
@@ -114,7 +115,7 @@ def test_delete_removes_the_given_keys_and_keeps_the_others():
 def test_delete_ignores_a_missing_key():
     """A key that does not exist is not an error: the existing ones are still removed."""
     data = {"first": "1"}
-    cache = RedisCache(FakeRedisClient(data))
+    cache = RedisCache(FakeRedisClient(data), FakeMetrics())
 
     cache.delete("first", "missing")
 
@@ -124,7 +125,7 @@ def test_delete_ignores_a_missing_key():
 def test_delete_without_keys_does_not_call_redis():
     """Nothing to delete means no request at all (Redis itself rejects DEL without keys)."""
     client = FakeRedisClient({"first": "1"})
-    cache = RedisCache(client)
+    cache = RedisCache(client, FakeMetrics())
 
     cache.delete()
 
@@ -134,7 +135,7 @@ def test_delete_without_keys_does_not_call_redis():
 
 def test_delete_does_not_raise_and_warns_when_redis_fails(caplog):
     """A Redis failure does not escape: one WARNING with the reason."""
-    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")))
+    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")), FakeMetrics())
 
     with caplog.at_level(logging.WARNING):
         cache.delete("test_key")
@@ -147,7 +148,7 @@ def test_delete_does_not_raise_and_warns_when_redis_fails(caplog):
 def test_increment_of_a_missing_key_starts_from_one():
     """A counter that does not exist yet is created and the first value is 1."""
     data: dict[str, str] = {}
-    cache = RedisCache(FakeRedisClient(data))
+    cache = RedisCache(FakeRedisClient(data), FakeMetrics())
 
     result = cache.increment("counter")
 
@@ -158,7 +159,7 @@ def test_increment_of_a_missing_key_starts_from_one():
 def test_increment_returns_the_next_number():
     """An existing counter grows by one and the new value is returned."""
     data = {"counter": "5"}
-    cache = RedisCache(FakeRedisClient(data))
+    cache = RedisCache(FakeRedisClient(data), FakeMetrics())
 
     result = cache.increment("counter")
 
@@ -168,7 +169,7 @@ def test_increment_returns_the_next_number():
 
 def test_increment_returns_none_and_warns_when_redis_fails(caplog):
     """A Redis failure does not escape: the cache answers None and logs one WARNING with the reason."""
-    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")))
+    cache = RedisCache(FakeRedisClient(error=RedisError("connection lost")), FakeMetrics())
 
     with caplog.at_level(logging.WARNING):
         result = cache.increment("counter")
