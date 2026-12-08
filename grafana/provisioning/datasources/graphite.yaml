@@ -1,0 +1,22 @@
+# Grafana provisioning: data sources created from this file at startup,
+# so nobody has to click "Add data source" in the UI.
+
+# Version of the provisioning file format (always 1).
+apiVersion: 1
+
+datasources:
+  - name: Graphite
+    type: graphite
+    access: proxy
+    url: http://graphite:80
+    isDefault: true
+    editable: false
+
+# Syntax hints:
+  # Name shown in the UI and used by dashboards to refer to this source.
+    # Type of the source: Grafana speaks Graphite's query language.
+  # proxy = the Grafana server sends the queries, not the user's browser.
+    # Needed because the browser cannot see the internal "metrics" network, Grafana can.
+  # Address of Graphite inside the Docker network: service name + the port of its web UI.
+  # Use this source by default for new panels.
+  # The source cannot be changed in the UI: the file in git is the single source of truth.
