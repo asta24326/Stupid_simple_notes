@@ -20,6 +20,9 @@ services:
       - pgdata:/var/lib/postgresql/data #pgdata lives separately from container
     networks:
       - backend
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 512m
+    restart: unless-stopped
 
   redis:
     image: redis:8.12-alpine
@@ -37,6 +40,8 @@ services:
       - backend
       # backend only and no ports: Redis has no password by default, so nobody outside may reach it
     restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 128m
 
   graphite:
     image: graphiteapp/graphite-statsd:1.1.10-5
@@ -47,6 +52,8 @@ services:
     networks:
       - metrics
     restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 512m
 
   grafana:
     image: grafana/grafana:11.4.0
@@ -62,6 +69,8 @@ services:
       - metrics
       - monitoring
     restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 256m
 
   # ----- Migrate service (one-shot: applies SQL migrations and exits)
   migrate:
@@ -130,6 +139,8 @@ services:
       - frontend
       - backend
       - metrics
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 256m
       
   ### ---- NGINX Service
   nginx:
@@ -146,7 +157,10 @@ services:
       app:
         condition: service_healthy
     networks:
-      - frontend    
+      - frontend
+    restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 64m
 
 # volumes=tom, it's list of attached folders, - starts the list
 volumes:
