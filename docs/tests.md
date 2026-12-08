@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (140 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (173 in total).
 
 ## Levels
 
@@ -25,8 +25,10 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Name | File | What it is |
 |---|---|---|
 | `FakeNotesRepository` | `tests/fakes.py` | in-memory repository with the same contract as the real one; counts `get_note` and `list_notes` calls (`get_note_call`, `list_notes_call`), so a test can see that the database was not asked. It has no transactions: a rollback does not restore its data |
-| `FakeUnitOfWork` | `tests/fakes.py` | records `commits` and `rollbacks`, so tests can see how a block ended |
+| `FakeUnitOfWork` | `tests/fakes.py` | records `commits` and `rollbacks`, so tests can see how a block ended; can be told to fail on `commit` |
 | `FakeRedisCache` | `tests/fakes.py` | in-memory `CacheInterface` (a dict, no expiration time) that replaces `RedisCache` in the tests of the other cache classes |
+| `FakeMetrics` | `tests/fakes.py` | remembers every counter, timer and gauge instead of sending it |
+| `BrokenRedisClient`, `EmptyRedisClient` | `tests/unit/test_redis_cache_metrics.py` | a client whose every command fails, and a working one without keys |
 | `FakeRedisClient` | `tests/unit/test_redis_cache.py` | stands in for the `redis.Redis` client: keeps strings in a dict, can fail every call with a `RedisError`, counts `delete` calls. It lives in the one file that uses it |
 | `FailingCommitUnitOfWork` | `tests/unit/test_cache_invalidation_unit_of_work.py` | a unit of work whose `commit` raises, like a database that refuses to save |
 | `FakeConnect`, `FakeConnection` | `tests/unit/test_health_repository.py` | stand in for `psycopg.connect` and its connection |
@@ -53,6 +55,11 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Service with the cache layers | component | `component/test_notes_service_with_cache.py` | 3 |
 | Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 5 |
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
+| StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
+| Metrics middleware | component | `component/test_metrics_middleware.py` | 6 |
+| Note counters | unit | `unit/test_notes_service_metrics.py` | 9 |
+| Cache hit and miss counters | unit | `unit/test_cached_notes_repository_metrics.py` | 4 |
+| Cache fallback counter | unit | `unit/test_redis_cache_metrics.py` | 5 |
 
 ## Notes service (`unit/test_notes_service.py`, unit, 25)
 
@@ -259,6 +266,43 @@ The chain is assembled as in `main.py` (`NotesService` + `CachedNotesRepository`
 | `test_database_busy_error_gives_503_in_the_usual_error_format` | `503` and `{"detail": "Service is busy, try again later"}` |
 | `test_database_busy_error_is_logged_as_one_warning` | one `WARNING`, no `ERROR` with a traceback |
 
+## StatsD client (`unit/test_statsd_metrics.py`, unit, 9)
+
+A real UDP socket on a free local port plays StatsD; `monkeypatch` replaces DNS. Port `0` as a destination gives a real sending error.
+
+| Test | What it checks |
+|---|---|
+| `test_increment_sends_a_counter_line` | the line `name:1\|c` arrives |
+| `test_timing_sends_a_timer_line` | the line `name:value\|ms` arrives |
+| `test_gauge_sends_a_gauge_line` | the line `name:value\|g` arrives |
+| `test_increment_does_not_raise_when_sending_fails` | a sending error stays inside and is logged |
+| `test_increment_logs_one_warning_per_interval` | two failures within the interval give one warning |
+| `test_increment_logs_again_after_the_interval` | after the interval a warning is written again |
+| `test_increment_drops_the_metric_while_the_name_does_not_resolve` | no address: nothing is sent, so DNS never runs in a request |
+| `test_resolve_ip_address_picks_up_a_new_address` | a changed IP replaces the old one |
+| `test_resolve_ip_address_keeps_the_old_address_when_dns_fails` | a DNS failure does not lose the known address |
+
+## Metrics middleware (`component/test_metrics_middleware.py`, component, 6)
+
+Both middlewares are registered as in `main.py`.
+
+| Test | What it checks |
+|---|---|
+| `test_metrics_middleware_names_the_metric_after_the_route_template` | different ids give one metric name |
+| `test_metrics_middleware_records_the_duration` | a timer is sent for the route |
+| `test_metrics_middleware_counts_a_client_error_as_4xx` | status class 4xx |
+| `test_metrics_middleware_counts_an_unexpected_error_as_5xx` | a bug in a handler is counted as 5xx |
+| `test_metrics_middleware_uses_one_name_for_unknown_paths` | unknown paths share the name `unknown` |
+| `test_metrics_middleware_does_not_put_an_unknown_method_into_the_name` | an invented method becomes `OTHER` |
+
+## Business and cache counters (unit, 18)
+
+| File | What it checks |
+|---|---|
+| `unit/test_notes_service_metrics.py` (9) | one counter after a successful create, update, delete; one per deleted note in a batch (repeated ids once); nothing for invalid text, a missing note or a failed commit |
+| `unit/test_cached_notes_repository_metrics.py` (4) | miss then hit for a note and a page; a damaged entry is a miss |
+| `unit/test_redis_cache_metrics.py` (5) | a fallback for each failing command; a missing key is not a fallback |
+
 ## End-to-end checks in CI
 
 The CI starts the stack with `docker compose up --build --wait` and calls it from outside with `curl` (steps in `.github/workflows/ci.yml`):
@@ -279,6 +323,7 @@ The CI starts the stack with `docker compose up --build --wait` and calls it fro
 | Integration with a real Postgres (SQL of `DbNotesRepository`, migrations) | unit tests use fakes, so wrong SQL would pass |
 | Integration with a real Redis (TTL, `INCRBY`, timeouts, `decode_responses`) | fakes cannot show real Redis behavior |
 | Rollback with real data | `FakeNotesRepository` has no transactions, so the cache tests check the cache, not the restored data |
+| Metrics in the running stack (Graphite receives, the dashboard shows data) | checked by hand only |
 | That `RedisCache.set` passes the lifetime as `ex=` | invisible for a fake; an integration test with a real Redis would show it |
 | The whole chain with a broken Redis (`RedisCache` + failing client under the service) | each piece is tested alone (`RedisCache` never raises, the repository treats `None` as a miss), but not together |
 | Real pool (open at startup, size limit, `503` when exhausted, nothing leaks) | the fake pool cannot show it; it was checked by hand with ApacheBench and `pg_stat_activity` (see README, "Database connection pool") |

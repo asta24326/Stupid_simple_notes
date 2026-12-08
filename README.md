@@ -15,7 +15,8 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 - Health check `GET /api/health`: `200` when the database answers, `503` when it does not
 - Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
 - PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
-- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations) starts with one Docker Compose command
+- Request, note and cache metrics (StatsD, Graphite) with a ready Grafana dashboard; the API keeps working without them
+- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
 - Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
 
 ## Architecture
@@ -24,7 +25,7 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
                                                               └─────────▶ PostgreSQL (on a miss)
               │
-              └── middleware: request id, one log line per request
+              └── middleware: request id, one log line per request, request metrics
 ```
  
 | Layer | Role |
@@ -44,6 +45,7 @@ backend/
     services/          NotesService (business rules)
     repositories/      repository interface, PostgreSQL implementation and the cached repository
     cache/             cache contract, Redis cache, list of planned changes, cache unit of work
+    metrics/           metrics contract and the StatsD client
     models/            Note
     errors.py          domain errors (empty text, text too long, note not found)
     abstract_unit_of_work.py  interface of the transaction boundary
@@ -61,32 +63,36 @@ backend/
 Requirements: Docker with Docker Compose.
 
 ```bash
-cp .env.example .env
+cp .env.example .env   # then set your own passwords
 docker compose up -d --build --wait
 ```
 
-The app is at http://localhost (Nginx, port 80). Stop it with `docker compose down`; add `-v` only if you also want to delete the database data.
+The app is at http://localhost (Nginx, port 80), Grafana at http://127.0.0.1:3000 (user `admin`). Stop it with `docker compose down`; add `-v` only if you also want to delete the database data.
 
 ```
 Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
                             │            ▲
                             └─▶ redis    │
                              migrate ────┘  (runs once, then exits)
+
+                          app ──UDP──▶ graphite ◀── grafana :3000
 ```
 
 | Service | Role |
 |---|---|
-| `nginx` | the only published port (80): serves `frontend/` and forwards `/api/` to `app` |
+| `nginx` | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app` |
 | `app` | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200` |
 | `migrate` | one-shot job from the same image: `python -m app.migrate`, then it exits |
 | `db` | PostgreSQL 16, data in the volume `pgdata` |
 | `redis` | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk |
+| `graphite` | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data` |
+| `grafana` | dashboards, published only on `127.0.0.1:3000` |
 
-**Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`. `app` does not wait for `redis`: the cache is optional.
+**Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`. `app` does not wait for `redis` or `graphite`: the cache and the metrics are optional.
 
-**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db, redis). `backend` is `internal`: nothing outside can reach it. Nginx is not in `backend`, so it cannot reach the database, and only port 80 is published.
+**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana) and `monitoring` (grafana, so its port can be published). `backend` and `metrics` are `internal`: nothing outside can reach them. Nginx cannot reach the database, and Graphite and Grafana cannot reach the database or Redis. Only Nginx (80) and Grafana (`127.0.0.1:3000`) publish ports.
 
-**Settings:** database user, password and name come from `.env`. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
+**Settings:** database user, password and name and `GRAFANA_ADMIN_PASSWORD` come from `.env` (Compose refuses to start without the Grafana password). Grafana stores that password when it creates its volume, so a later change of `.env` does not change it. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
 
 ## Run locally (development)
  
@@ -206,6 +212,35 @@ Sizing: more connections are not faster. A common start is 5-20 per app instance
 Checked by hand with ApacheBench (`ab -t 10 -c 20 http://localhost/api/notes`) and `pg_stat_activity`: the app held exactly `MAX_SIZE` connections under load and nothing leaked afterwards. With `MAX_SIZE=1` and a tiny timeout most requests got `503` and the app stayed alive.
 
 How it is built: see [docs/architecture.md](docs/architecture.md#connection-pool).
+
+## Metrics
+
+The app sends metrics to StatsD over UDP: requests, errors and duration per route template, created / updated / deleted notes, and cache hits, misses and fallbacks. Graphite stores them, and the dashboard `Notes` in Grafana is provisioned from `grafana/dashboards/notes.json`, so it is there after the first start. A stopped metrics system does not stop the API: sending never waits, and network errors are logged at most once a minute.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STATSD_HOST` | `localhost` (`graphite` in Compose) | where StatsD is |
+| `STATSD_PORT` | `8125` | its UDP port |
+| `GRAFANA_ADMIN_PASSWORD` | none, required by Compose | password of the Grafana user `admin` |
+
+Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md).
+
+![Grafana dashboard Notes](docs/dashboard.png)
+
+## Resources
+
+Memory measured with `docker stats`, idle and under `ab -n 20000 -c 20 http://localhost/api/notes` (about 670 requests per second, no failures, p99 49 ms):
+
+| Service | Idle | Under load | `mem_limit` |
+|---|---|---|---|
+| `app` | 62 MiB | 67 MiB | 256 MB |
+| `db` | 22 MiB | 33 MiB | 512 MB |
+| `redis` | 12 MiB | 12 MiB | 128 MB |
+| `nginx` | 17 MiB | 21 MiB | 64 MB |
+| `graphite` | 237 MiB | 240 MiB | 512 MB |
+| `grafana` | 73 MiB | 73 MiB | 256 MB |
+
+Under this load `app` used 120-140 % CPU while its memory hardly changed: the processor is the first limit. The limits are starting values from a short test on a small database; on a real server they would be adjusted from memory graphs over weeks. A container above its limit is killed and restarted (`restart: unless-stopped`).
 
 ## API
  
@@ -341,6 +376,7 @@ They cover:
 - request id handling in the middleware, including unsafe header values
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
 - the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
+- metrics: names and route templates, business counters only after a successful commit, cache hit / miss / fallback, a sending failure never raises
 - the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503`
 - the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
@@ -356,7 +392,9 @@ Already in place:
 - `.env` never enters the image (`.dockerignore` is an allowlist)
 - health checks and a start order (`db` → `migrate` → `app` → `nginx`); a failed migration stops the start
 - migrations are a separate one-shot step, not part of the app start
-- networks are split by role: Nginx cannot reach the database, and only port 80 is published
+- networks are split by role: Nginx cannot reach the database, and only Nginx and Grafana (local address only) publish ports
+- memory limits for every long-running service, based on a measurement
+- metrics and a dashboard kept as files in the repository
 - the production dependencies do not include the test tools
 
 To be done next:
@@ -369,6 +407,7 @@ To be done next:
 - a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host
 - skip the access log line for the health route (now one line every 10 seconds)
 - backups of the `pgdata` volume; migrations only go forward
+- alerts on errors, latency and memory, and metrics of the containers (for example cAdvisor)
 - pgbouncer between the app and PostgreSQL when there are many app instances (the pool of one instance does not limit the others)
 - a password for Redis if it is ever shared with other services (now it is reachable only inside the `backend` network)
 
