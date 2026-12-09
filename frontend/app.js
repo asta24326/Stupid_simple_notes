@@ -8,15 +8,26 @@ const noteDate = document.getElementById('note-date');
 const saveBtn = document.getElementById('save-btn');
 const newNoteBtn = document.getElementById('new-note-btn');
 const errorMessage = document.getElementById('error-message');
+const loadMoreBtn = document.getElementById('load-more-btn');
+const deleteBtn = document.getElementById('delete-btn');
+const confirmDialog = document.getElementById('confirm-dialog');
+const confirmText = document.getElementById('confirm-text');
+const confirmCancelBtn = document.getElementById('confirm-cancel-btn');
+const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
+
+// How many notes one request asks for (the API allows 1 to 100).
+const PAGE_SIZE = 30;
 
 // ---------------------------------------------------------------
-// State: the only two things the app "knows".
-// notes      - all notes as returned by GET /api/notes
+// State: the only three things the app "knows".
+// notes      - the notes loaded so far (pages from GET /api/notes)
 // selectedId - id of the opened note, null means "writing a new one"
-// The screen is always built from these two variables.
+// hasMore    - true while the server may have more notes to load
+// The screen is always built from these variables.
 // ---------------------------------------------------------------
 let notes = [];
 let selectedId = null;
+let hasMore = false;
 
 /*
  * showError
@@ -34,6 +45,21 @@ function showError(message) {
  */
 function clearError() {
   errorMessage.textContent = '';
+}
+
+/*
+ * readError
+ * Takes the text of an error from a failed response. The API answers
+ * with {"detail": "..."}; if the body is not JSON at all (for example
+ * a 502 page from Nginx), a short message with the status is used.
+ */
+async function readError(response) {
+  try {
+    const data = await response.json();
+    return data.detail || 'Something went wrong';
+  } catch {
+    return 'Request failed: ' + response.status;
+  }
 }
 
 /*
@@ -102,14 +128,21 @@ function renderList() {
     item.addEventListener('click', () => selectNote(note.id));
     notesList.append(item);
   }
+
+  // "Load more" is shown only while the server may have more notes
+  if (hasMore) {
+    loadMoreBtn.hidden = false;
+  } else {
+    loadMoreBtn.hidden = true;
+  }
 }
 
 /*
  * selectNote
  * Action: the user clicked a note in the list.
  * 1) change the state (selectedId)
- * 2) fill the right side with the note (read-only: the API has no
- *    update endpoint, only GET and POST)
+ * 2) fill the right side with the note; the text can be edited, and
+ *    Save (PUT) and Delete are shown
  * 3) redraw the list so the highlight moves
  */
 function selectNote(id) {
@@ -118,9 +151,11 @@ function selectNote(id) {
 
   selectedId = id;
   noteText.value = note.text;
-  noteText.readOnly = true;
+  noteText.readOnly = false;
   noteDate.textContent = parseDate(note.created_at).toLocaleString('en-GB');
-  saveBtn.hidden = true;
+  saveBtn.hidden = false;
+  deleteBtn.hidden = false;
+  updateSaveButton();
   clearError();
   renderList();
 }
@@ -138,6 +173,7 @@ function startNewNote() {
   noteText.readOnly = false;
   noteDate.textContent = '';
   saveBtn.hidden = false;
+  deleteBtn.hidden = true;
   updateSaveButton();
   clearError();
   renderList();
@@ -145,32 +181,70 @@ function startNewNote() {
 }
 
 /*
- * loadNotes
- * Talks to the API: GET /api/notes. A non-2xx status (404, 500) is
- * turned into an error with a readable message; otherwise the JSON
- * array becomes the new "notes" state and the list is redrawn.
- * The server is the source of truth: we reload the list instead of
- * building notes locally, because id and created_at are created by
- * the database.
+ * fetchPage
+ * Talks to the API: GET /api/notes?limit=...&offset=... and returns
+ * one page of notes. A non-2xx status becomes an error with a readable
+ * message. The server does not tell how many notes there are in total,
+ * so a page shorter than PAGE_SIZE means "no more notes" (hasMore).
  */
-async function loadNotes() {
-  const response = await fetch('/api/notes');
+async function fetchPage(offset) {
+  const response = await fetch('/api/notes?limit=' + PAGE_SIZE + '&offset=' + offset);
 
   if (!response.ok) {
-    throw new Error('GET /api/notes failed: ' + response.status);
+    throw new Error(await readError(response));
   }
 
-  notes = await response.json();
+  const page = await response.json();
+  if (page.length === PAGE_SIZE) {
+    hasMore = true;
+  } else {
+    hasMore = false;
+  }
+  return page;
+}
+
+/*
+ * loadNotes
+ * Loads the first page and makes it the new "notes" state, then redraws
+ * the list. The server is the source of truth: after a create we reload
+ * the list instead of building notes locally, because id and created_at
+ * are created by the database.
+ */
+async function loadNotes() {
+  notes = await fetchPage(0);
   renderList();
 }
 
 /*
+ * loadMore
+ * The "Load more" button: asks for the next page (the offset is the
+ * number of notes we already have) and appends it to the list.
+ */
+async function loadMore() {
+  clearError();
+  loadMoreBtn.disabled = true;
+
+  try {
+    const page = await fetchPage(notes.length);
+    notes = notes.concat(page);
+    renderList();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    loadMoreBtn.disabled = false;
+  }
+}
+
+/*
  * saveNote
- * Talks to the API: POST /api/notes with {"text": "..."}.
- * The Content-Type header tells the server that the body is JSON.
- * Success is exactly 201: reload the list and open the created note
- * (its id comes from the response). Any other status shows the
- * "detail" field from the API's {"detail": "..."} format.
+ * Talks to the API with {"text": "..."} in the body (the Content-Type
+ * header tells the server that the body is JSON).
+ * A new note (selectedId is null) is sent with POST /api/notes; an
+ * opened note is sent with PUT /api/notes/{id}.
+ * Success: after POST the list is reloaded (the new note is the first
+ * one); after PUT the note is replaced in the list on the spot, so the
+ * pages loaded so far stay. Then the saved note is opened again.
+ * Any error status shows the "detail" field of the API.
  * The Save button is disabled while the request runs and enabled
  * again in "finally", which runs on success and on error.
  */
@@ -178,25 +252,104 @@ async function saveNote() {
   clearError();
   saveBtn.disabled = true;
 
+  let url = '/api/notes';
+  let method = 'POST';
+  if (selectedId !== null) {
+    url = '/api/notes/' + selectedId;
+    method = 'PUT';
+  }
+
   try {
-    const response = await fetch('/api/notes', {
-      method: 'POST',
+    const response = await fetch(url, {
+      method: method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: noteText.value }),
     });
-    const data = await response.json();
 
-    if (response.status !== 201) {
-      showError(data.detail || 'Something went wrong');
+    if (!response.ok) {
+      showError(await readError(response));
       return;
     }
 
-    await loadNotes();
-    selectNote(data.id);
+    const saved = await response.json();
+    if (method === 'POST') {
+      await loadNotes();
+    } else {
+      for (let i = 0; i < notes.length; i++) {
+        if (notes[i].id === saved.id) {
+          notes[i] = saved;
+        }
+      }
+    }
+    selectNote(saved.id);
   } catch (err) {
     showError('Request failed: ' + err.message);
   } finally {
     updateSaveButton();
+  }
+}
+
+/*
+ * askToDelete
+ * The Delete button: opens the confirmation window (a <dialog> shown
+ * with showModal(): the rest of the page is blocked and dimmed, Esc
+ * closes it). Nothing is deleted yet. The window names the note, so
+ * the user sees what is about to disappear.
+ */
+function askToDelete() {
+  const note = notes.find((n) => n.id === selectedId);
+  if (!note) return;
+
+  confirmText.textContent = 'Delete "' + getTitle(note.text) + '"?';
+  confirmDialog.showModal();
+}
+
+/*
+ * cancelDelete
+ * The Cancel button of the window: just closes it.
+ */
+function cancelDelete() {
+  confirmDialog.close();
+}
+
+/*
+ * confirmDelete
+ * The Delete button of the window: closes it and does the deletion.
+ */
+function confirmDelete() {
+  confirmDialog.close();
+  deleteNote();
+}
+
+/*
+ * deleteNote
+ * Talks to the API: DELETE /api/notes/{id}, after the user confirmed
+ * in the window. The answer is 204 without a body, so the body is not
+ * read. The note is removed from the list on the spot (the offset for
+ * "Load more" is the length of the list, so it stays right) and an
+ * empty new note opens. An error (for example 404 when the note was
+ * deleted elsewhere) is shown under the field.
+ */
+async function deleteNote() {
+  if (selectedId === null) return;
+
+  clearError();
+  deleteBtn.disabled = true;
+
+  try {
+    const response = await fetch('/api/notes/' + selectedId, { method: 'DELETE' });
+
+    if (!response.ok) {
+      showError(await readError(response));
+      return;
+    }
+
+    notes = notes.filter((n) => n.id !== selectedId);
+    startNewNote();
+  } catch (err) {
+    showError('Request failed: ' + err.message);
+  } finally {
+    deleteBtn.disabled = false;
   }
 }
 
@@ -210,6 +363,10 @@ async function saveNote() {
 // ---------------------------------------------------------------
 newNoteBtn.addEventListener('click', startNewNote);
 saveBtn.addEventListener('click', saveNote);
+deleteBtn.addEventListener('click', askToDelete);
+confirmCancelBtn.addEventListener('click', cancelDelete);
+confirmDeleteBtn.addEventListener('click', confirmDelete);
+loadMoreBtn.addEventListener('click', loadMore);
 noteText.addEventListener('input', updateSaveButton);
 
 loadNotes()
