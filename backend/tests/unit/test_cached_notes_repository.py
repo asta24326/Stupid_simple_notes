@@ -2,14 +2,14 @@ import logging
 
 from app.cache.invalidation_list import InvalidationList
 from app.repositories.cached_notes_repository import CachedNotesRepository, _generate_note_key, _page_key
-from tests.fakes import FakeNotesRepository, FakeRedisCache
+from tests.fakes import FakeMetrics, FakeNotesRepository, FakeRedisCache
 
 
 def test_get_note_second_read_comes_from_the_cache():
     """The first read goes to the database, the second one is answered by the cache."""
     repository = FakeNotesRepository()
     stored_note = repository.create_note("text")
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     first_read = cached_repository.get_note(stored_note.id)
     second_read = cached_repository.get_note(stored_note.id)
@@ -22,7 +22,7 @@ def test_get_note_second_read_comes_from_the_cache():
 def test_get_note_does_not_cache_a_missing_note():
     """A note that does not exist is not remembered: every read asks the database again."""
     repository = FakeNotesRepository()
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     first_read = cached_repository.get_note(99)
     second_read = cached_repository.get_note(99)
@@ -37,7 +37,7 @@ def test_list_notes_second_read_comes_from_the_cache():
     repository = FakeNotesRepository()
     repository.create_note("first")
     repository.create_note("second")
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     first_read = cached_repository.list_notes(limit=10, offset=0)
     second_read = cached_repository.list_notes(limit=10, offset=0)
@@ -50,7 +50,7 @@ def test_list_notes_second_read_comes_from_the_cache():
 def test_list_notes_caches_an_empty_list():
     """An empty page is a normal answer, so it is remembered like any other page."""
     repository = FakeNotesRepository()
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     first_read = cached_repository.list_notes(limit=10, offset=0)
     second_read = cached_repository.list_notes(limit=10, offset=0)
@@ -65,7 +65,7 @@ def test_list_notes_caches_pages_with_different_limit_and_offset_separately():
     repository = FakeNotesRepository()
     for number in range(5):
         repository.create_note(f"note {number}")
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     first_page = cached_repository.list_notes(limit=2, offset=0)
     second_page = cached_repository.list_notes(limit=2, offset=2)
@@ -79,7 +79,7 @@ def test_create_note_does_not_touch_the_cache_before_the_commit():
     """Creating only plans the invalidation: until it is applied, the old cached page is still served."""
     repository = FakeNotesRepository()
     repository.create_note("old")
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     cached_repository.create_note("new")
@@ -95,7 +95,7 @@ def test_create_note_makes_the_next_list_read_see_the_new_note_after_the_commit(
     repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     cached_repository.create_note("new")
@@ -112,7 +112,7 @@ def test_update_note_makes_the_next_get_note_return_the_new_text_after_the_commi
     stored_note = repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.get_note(stored_note.id)
 
     cached_repository.update_note(stored_note.id, "new")
@@ -129,7 +129,7 @@ def test_update_note_makes_the_next_list_read_see_the_new_text_after_the_commit(
     stored_note = repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     cached_repository.update_note(stored_note.id, "new")
@@ -146,7 +146,7 @@ def test_update_note_of_a_missing_note_plans_nothing():
     repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     result = cached_repository.update_note(99, "new")
@@ -164,7 +164,7 @@ def test_delete_note_makes_the_next_get_note_go_to_the_database_after_the_commit
     stored_note = repository.create_note("text")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.get_note(stored_note.id)
 
     cached_repository.delete_note(stored_note.id)
@@ -181,7 +181,7 @@ def test_delete_note_makes_the_next_list_read_without_the_note_after_the_commit(
     stored_note = repository.create_note("text")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     cached_repository.delete_note(stored_note.id)
@@ -198,7 +198,7 @@ def test_delete_note_of_a_missing_note_plans_nothing():
     repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     was_deleted = cached_repository.delete_note(99)
@@ -218,7 +218,7 @@ def test_delete_notes_removes_only_the_entries_of_the_really_deleted_notes_after
     third_note = repository.create_note("third")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.get_note(first_note.id)
     cached_repository.get_note(third_note.id)
 
@@ -241,7 +241,7 @@ def test_delete_notes_makes_the_next_list_read_without_the_deleted_notes_after_t
     repository.create_note("third")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     cached_repository.delete_notes([first_note.id, second_note.id])
@@ -258,7 +258,7 @@ def test_delete_notes_of_missing_notes_plans_nothing():
     repository.create_note("old")
     cache = FakeRedisCache()
     invalidation_list = InvalidationList()
-    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list)
+    cached_repository = CachedNotesRepository(repository, cache, 60, invalidation_list, FakeMetrics())
     cached_repository.list_notes(limit=10, offset=0)
 
     deleted_ids = cached_repository.delete_notes([98, 99])
@@ -275,7 +275,7 @@ def test_delete_notes_returns_the_ids_of_the_really_deleted_notes():
     repository = FakeNotesRepository()
     first_note = repository.create_note("first")
     second_note = repository.create_note("second")
-    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, FakeRedisCache(), 60, InvalidationList(), FakeMetrics())
 
     deleted_ids = cached_repository.delete_notes([first_note.id, second_note.id, 99])
 
@@ -288,7 +288,7 @@ def test_get_note_reads_the_database_when_the_cached_entry_is_damaged():
     stored_note = repository.create_note("text")
     cache = FakeRedisCache()
     cache.set(_generate_note_key(stored_note.id), "this is not json", 60)
-    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList(), FakeMetrics())
 
     note = cached_repository.get_note(stored_note.id)
 
@@ -302,7 +302,7 @@ def test_get_note_replaces_a_damaged_entry_with_a_good_one():
     stored_note = repository.create_note("text")
     cache = FakeRedisCache()
     cache.set(_generate_note_key(stored_note.id), "this is not json", 60)
-    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList(), FakeMetrics())
 
     cached_repository.get_note(stored_note.id)
     note = cached_repository.get_note(stored_note.id)
@@ -317,7 +317,7 @@ def test_get_note_logs_a_warning_when_the_cached_entry_is_damaged(caplog):
     stored_note = repository.create_note("text")
     cache = FakeRedisCache()
     cache.set(_generate_note_key(stored_note.id), "this is not json", 60)
-    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList(), FakeMetrics())
 
     with caplog.at_level(logging.WARNING):
         cached_repository.get_note(stored_note.id)
@@ -333,7 +333,7 @@ def test_list_notes_reads_the_database_when_the_cached_page_is_damaged():
     repository.create_note("text")
     cache = FakeRedisCache()
     cache.set(_page_key("0", 10, 0), "this is not json", 60)
-    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList(), FakeMetrics())
 
     page = cached_repository.list_notes(limit=10, offset=0)
 
@@ -347,7 +347,7 @@ def test_list_notes_replaces_a_damaged_page_with_a_good_one():
     repository.create_note("text")
     cache = FakeRedisCache()
     cache.set(_page_key("0", 10, 0), "this is not json", 60)
-    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList())
+    cached_repository = CachedNotesRepository(repository, cache, 60, InvalidationList(), FakeMetrics())
 
     cached_repository.list_notes(limit=10, offset=0)
     page = cached_repository.list_notes(limit=10, offset=0)

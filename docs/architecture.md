@@ -45,9 +45,14 @@ the database repository (a decorator), so the service does not know that a cache
 - **Must not:** invent new business rules.
 
 ### Middleware
-- **Files:** request id middleware in `backend/app/`
-- **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar`), logs the request, returns the id to the client.
+- **Files:** `backend/app/handlers/middleware.py` (request id and log line), `backend/app/handlers/metrics_middleware.py` (metrics)
+- **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar`), logs the request, returns the id to the client; counts the request and measures its duration under the route template. The metrics middleware is registered last, so it is the outermost and also sees the `500` answers.
 - **Must not:** know about specific endpoints.
+
+### Metrics
+- **Files:** `backend/app/metrics/metrics_interface.py` (contract), `backend/app/metrics/statsd_metrics.py`
+- **Does:** sends counters, timers and gauges to StatsD over UDP. One object is created in `main.py` and given to the middleware, the service, the cached repository and the Redis cache. A background thread (`notes_total.py`, started by the `lifespan`) counts the notes with `count_notes` and sends the gauge `notes.total`. See [metrics.md](metrics.md).
+- **Must not:** wait or raise because of the network.
 
 ### Health check
 - **Files:** route `backend/app/handlers/health.py`, check `backend/app/repositories/db/health.py`
@@ -57,7 +62,7 @@ the database repository (a decorator), so the service does not know that a cache
 
 ### Application assembly (`main.py`)
 - **Files:** `backend/app/main.py`
-- **Does:** the only place that knows all parts. It creates `Settings`, the Redis client, the connection pool and the app (the pool is opened and closed by the `lifespan` function), registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers. `provide_notes_service` borrows a connection from the pool for one request, builds the layers on it and gives it back.
+- **Does:** the only place that knows all parts. It creates `Settings`, the metrics client, the Redis client, the connection pool and the app (the pool is opened and closed by the `lifespan` function), registers error handlers and middleware, replaces the empty providers of the handlers with real ones (`get_notes_service` → `provide_notes_service`, `healthcheck_database` → `provide_database_healthcheck`) through `dependency_overrides`, and includes the routers. `provide_notes_service` borrows a connection from the pool for one request, builds the layers on it and gives it back.
 - **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
 
 ### Service (business layer)
@@ -66,7 +71,8 @@ the database repository (a decorator), so the service does not know that a cache
   - business rules (text is not empty, note must exist, batch size, duplicates);
   - raises domain errors (`NoteNotFoundError`, validation errors);
   - owns the **transaction boundary** with `with self._unit_of_work:`;
-  - logs business events (`Note created id=...`) without user data.
+  - logs business events (`Note created id=...`) without user data;
+  - counts created, updated and deleted notes after the commit.
 - **Must not:** know about HTTP (status codes, `Request`) or SQL.
 
 ### Repository interface
@@ -117,7 +123,7 @@ the database repository (a decorator), so the service does not know that a cache
 
 ```
 Browser
-  │  port 80 (the only published port)
+  │  port 80
   ▼
 nginx ──────────────► serves frontend/ (static files)
   │  /api/  http://app:8000
@@ -126,19 +132,26 @@ app (FastAPI, Uvicorn) ──► db (PostgreSQL)
   │                          ▲
   └──► redis (cache)         │
 migrate (one-shot) ──────────┘
+
+app ──UDP 8125──► graphite ◄── grafana (127.0.0.1:3000)
 ```
 
 | Service | Image | Job |
 |---|---|---|
-| `nginx` | `nginx:1.27` | the only entry from outside: serves `frontend/`, forwards `/api/` to `app` with the client headers |
+| `nginx` | `nginx:1.27` | the public entry: serves `frontend/`, forwards `/api/` to `app` with the client headers |
 | `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
 | `migrate` | `notes-app` (the same image) | runs `python -m app.migrate` and exits; its command replaces the default `CMD` |
 | `db` | `postgres:16` | data in the volume `pgdata`; healthy when `pg_isready` succeeds |
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
+| `graphite` | `graphiteapp/graphite-statsd:1.1.10-5` | StatsD and Graphite; retention and percentiles set by files in `graphite/`; data in `graphite_data` |
+| `grafana` | `grafana/grafana:11.4.0` | data source and dashboard provisioned from `grafana/`; published on `127.0.0.1:3000` |
+| `simulator` | `python:3.14-slim` | only with the profile `demo`: runs `scripts/simulate_users.py` against `http://nginx` after `app` is healthy; CI does not start it |
 
-**Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema. `app` does **not** wait for `redis` on purpose: the cache is optional and the app must work without it.
+**Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema. `app` does **not** wait for `redis` or `graphite` on purpose: the cache and the metrics are optional and the app must work without them.
 
-**Networks:** `frontend` (nginx, app) and `backend` (app, migrate, db, redis). `backend` is `internal: true`, so nothing outside can reach it, and nginx cannot reach the database. `app` sits in both and is the only bridge.
+**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana) and `monitoring` (grafana only, because an internal network cannot publish a port). `backend` and `metrics` are `internal: true`. Nginx cannot reach the database, and the monitoring services cannot reach the database or Redis.
+
+**Memory:** every long-running service has a `mem_limit` and restarts `unless-stopped`; the measurement is in the README.
 
 **Configuration:** one `.env` serves two worlds. Database user, password and name come from it. The host differs (`localhost` for `make run`, `db` inside Compose), so Compose sets `POSTGRES_HOST=db` itself.
 
@@ -205,7 +218,7 @@ Why after the commit: before it, other readers still see the old data, so a clea
 
 ### Assembly
 
-`main.py` creates one Redis client at startup (it does not connect until used) and per request builds: `InvalidationList`, `CachedNotesRepository(DbNotesRepository, cache, ttl, list)`, `CacheInvalidationUnitOfWork(DbUnitOfWork, cache, list)`, `NotesService`. The repository and the unit of work **must share the same list**; the component test for the service catches a wiring mistake here.
+`main.py` creates one Redis client at startup (it does not connect until used) and per request builds: `InvalidationList`, `CachedNotesRepository(DbNotesRepository, cache, ttl, list, metrics)`, `CacheInvalidationUnitOfWork(DbUnitOfWork, cache, list)`, `NotesService`. The repository and the unit of work **must share the same list**; the component test for the service catches a wiring mistake here.
 
 ## Connection pool
 
@@ -214,10 +227,10 @@ Before the pool every request opened a new PostgreSQL connection and closed it a
 | Moment | What happens |
 |---|---|
 | import of `main.py` | the pool object is created with `open=False`: it connects to nothing (so imports and tests need no database) |
-| startup (`lifespan`, before `yield`) | `pool.open()` opens `MIN_SIZE` connections in the background |
+| startup (`lifespan`, before `yield`) | `pool.open()` opens `MIN_SIZE` connections in the background, then the notes counter thread starts and borrows a connection from the pool |
 | a request | `provide_notes_service` calls `pool.getconn()`, builds the layers on the connection, `yield`s the service |
 | the end of a request (`finally`) | `connection.rollback()`, then `pool.putconn(connection)` |
-| shutdown (`lifespan`, after `yield`) | `pool.close()` |
+| shutdown (`lifespan`, after `yield`) | the notes counter is stopped and awaited first (it uses the pool), then `pool.close()` |
 
 **No free connection.** `getconn()` waits `POSTGRES_POOL_TIMEOUT_SECONDS`, then raises `PoolTimeout`. `provide_notes_service` catches it and raises our own `DatabaseBusyError` (with `from error`, so the cause is kept); the error mapping answers `503` and logs one `WARNING` that includes the cause. The handlers never import the pool library.
 
@@ -258,7 +271,10 @@ Extra connections are closed by the pool only after they stay idle for `max_idle
 | No free connection is a `503`, not a hang | `DatabaseBusyError` raised in `provide_notes_service`, mapped in Error mapping |
 | Who starts first, who waits | Compose `depends_on` conditions |
 | Who can reach the database | Compose networks |
-| What is visible from outside | Compose `ports` (only nginx) |
+| What is counted as a request, under which name | Metrics middleware |
+| When a note counts as created, updated or deleted | Service (after the commit) |
+| A metrics failure must not break a request | `StatsdMetrics` |
+| What is visible from outside | Compose `ports` (nginx; Grafana on the local address) |
 
 ## Error flow
 
@@ -294,13 +310,14 @@ Each level speaks its own language: SQL results, domain errors, HTTP statuses.
 | `503` for a busy pool | `TestClient` with a service provider that raises `DatabaseBusyError` |
 | Cached repository, invalidation list, cache unit of work | unit tests on `FakeNotesRepository` and `FakeRedisCache`; call counters show that the database was not asked |
 | Service with the cache layers | component test: the chain assembled as in `main.py`, only service methods called |
+| Metrics | a `FakeMetrics` that remembers calls; `StatsdMetrics` against a real local UDP socket |
 | DB repository (SQL) | not covered yet (follow-up: tests against a real database) |
 
 Tests are split by level into `backend/tests/unit/` and `backend/tests/component/`. The full list with what each test checks is in [docs/tests.md](tests.md).
 
 ## Not implemented yet
 
-Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, metrics and tracing.
+Authentication and authorization, mappers between entities and DTOs, background jobs (e.g. purge of soft-deleted notes), external gateways, messaging, rate limiting, alerts and tracing.
 
 Known limits of the cache: a stopped Redis still costs a failed attempt and a `WARNING` per cache call (a circuit breaker would silence it); a request holds a pool connection even on a cache hit (a lazy connection would free it); ids that never exist are not cached, so repeated reads of them reach the database.
 

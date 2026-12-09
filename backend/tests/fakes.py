@@ -1,7 +1,9 @@
+from contextlib import contextmanager
 from datetime import datetime
 
 from app.abstract_unit_of_work import AbstractUnitOfWork
 from app.cache.cache_interface import CacheInterface
+from app.metrics.metrics_interface import MetricsInterface
 from app.models.note import Note
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
@@ -68,13 +70,16 @@ class FakeNotesRepository(NotesRepositoryInterface):
 class FakeUnitOfWork(AbstractUnitOfWork):
     """Counts commits and rollbacks, so tests can check them without a database."""
 
-    def __init__(self) -> None:
-        """Start with nothing committed and nothing rolled back"""
+    def __init__(self, commit_error: Exception | None = None) -> None:
+        """Start with nothing committed and nothing rolled back. commit_error makes commit() fail."""
         self.commits = 0
         self.rollbacks = 0
+        self._commit_error = commit_error
 
     def commit(self) -> None:
-        """Remember that the block was committed"""
+        """Remember that the block was committed, or fail the way a broken database would"""
+        if self._commit_error is not None:
+            raise self._commit_error
         self.commits += 1
 
     def rollback(self) -> None:
@@ -142,3 +147,63 @@ class FakeConnectionPool:
         """Remember that the connection came back to the pool."""
         self._events.append("putconn")
         self.returned.append(connection)
+
+
+class FakeMetrics(MetricsInterface):
+    """Remembers every metric instead of sending it, so tests can check what was reported."""
+
+    def __init__(self) -> None:
+        """Start with nothing reported."""
+        self.increments: list[str] = []
+        self.timings: dict[str, float] = {}
+        self.gauges: dict[str, float] = {}
+
+    def increment(self, name: str) -> None:
+        self.increments.append(name)
+
+    def timing(self, name: str, milliseconds: float) -> None:
+        self.timings[name] = milliseconds
+
+    def gauge(self, name: str, value: float) -> None:
+        self.gauges[name] = value
+
+
+class FakeCountConnection:
+    """A connection that answers every query with one row holding a fixed number."""
+
+    def __init__(self, count: int) -> None:
+        self._count = count
+        self.queries: list[str] = []
+
+    def execute(self, query: str) -> "FakeCountConnection":
+        """Remember the query; the connection itself plays the cursor."""
+        self.queries.append(query)
+        return self
+
+    def fetchone(self) -> tuple[int]:
+        """Return the fixed number as a row of one column."""
+        return (self._count,)
+
+
+class FakePoolForCounting:
+    """A pool for the notes counter: it lends a FakeCountConnection, or fails like a busy database.
+    It writes open, connection and close into one list, so a test sees the order."""
+
+    def __init__(self, count: int = 0, error: Exception | None = None) -> None:
+        self.events: list[str] = []
+        self._count = count
+        self._error = error
+
+    def open(self) -> None:
+        self.events.append("open")
+
+    def close(self) -> None:
+        self.events.append("close")
+
+    @contextmanager
+    def connection(self):
+        """Raise the given error, or lend a connection for the length of the with block."""
+        self.events.append("connection")
+        if self._error is not None:
+            raise self._error
+        yield FakeCountConnection(self._count)

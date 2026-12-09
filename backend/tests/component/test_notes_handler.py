@@ -8,7 +8,7 @@ from app.handlers.errors import register_error_handlers
 from app.handlers.notes_handler import get_notes_service, router
 from app.handlers.schemas import MAX_BATCH_SIZE
 from app.services.notes_service import NotesService
-from tests.fakes import FakeNotesRepository, FakeUnitOfWork
+from tests.fakes import FakeMetrics, FakeNotesRepository, FakeUnitOfWork
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def client() -> TestClient:
     app = FastAPI()
     register_error_handlers(app)
 
-    service = NotesService(FakeNotesRepository(), FakeUnitOfWork())
+    service = NotesService(FakeNotesRepository(), FakeUnitOfWork(), FakeMetrics())
     app.dependency_overrides[get_notes_service] = lambda: service
     app.include_router(router)
 

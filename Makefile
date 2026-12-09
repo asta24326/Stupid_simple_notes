@@ -6,9 +6,25 @@
 # First time on a new machine (or after a fresh clone):
 #   1. make setup    create backend/.venv, install packages, enable git hooks
 #
-# Every working session:
+# Every locally working session:
 #   1. make db       start the PostgreSQL container
 #   2. make run      start the API on http://127.0.0.1:8000 (Ctrl+C to stop)
+#
+# Whole stack in Docker (Nginx, app, PostgreSQL, Redis, Graphite, Grafana):
+#   make dc          build and start it, then open http://localhost
+#   make demo        the same plus imitated users, so the dashboard has traffic
+#   make demo-stop   stop only the imitated users
+#
+# Demo of failures (the story and the expected result: docs/demo.md):
+#   make load            heavy read load with ApacheBench
+#   make chaos-redis     stop Redis        (cache falls back to the database)
+#   make chaos-graphite  stop Graphite     (metrics stop, the API goes on)
+#   make chaos-db        stop PostgreSQL   (5xx answers)
+#   make chaos-app       starve the app of memory so it is killed and restarted in a loop
+#   make restore         bring everything back to normal
+#
+# Database:
+#   make migrate     apply the migrations that are not applied yet (needs make db first)
 #
 # Before committing:
 #   make fix         fix what ruff can fix and format the code
@@ -26,7 +42,7 @@
 # ============================================================
 
 # Targets are commands, not files: always run them
-.PHONY: setup dc db run fix lint test check migrate
+.PHONY: setup dc db run fix lint test check migrate demo demo-stop load chaos-redis chaos-graphite chaos-db chaos-app restore
 
 # Put the project venv first in PATH for every command that make runs,
 # so python3 is the venv's python3 and no manual activation is needed
@@ -38,13 +54,48 @@ setup:
 	python3 -m pip install -r backend/requirements-dev.txt
 	git config core.hooksPath .githooks
 
+# Start the PostgreSQL container
+db:
+	docker compose up -d --wait db
+
 # Start whole docker compose network
 dc:
 	docker compose up -d --build --wait
 
-# Start the PostgreSQL container
-db:
-	docker compose up -d --wait db
+# Start the whole stack plus the demo users (imitated traffic for the dashboard)
+demo:
+	docker compose --profile demo up -d --build --wait
+
+# Stop only the demo users; the rest of the stack keeps running
+demo-stop:
+	docker compose --profile demo stop simulator
+
+# Heavy read load: 20000 requests, 20 at a time (needs ApacheBench: the ab command)
+load:
+	ab -n 20000 -c 20 http://localhost/api/notes
+
+# Failure demo: stop Redis. The API must keep answering 200 (the cache is optional)
+chaos-redis:
+	docker compose stop redis
+
+# Failure demo: stop Graphite. The API must keep answering 200 (metrics are optional)
+chaos-graphite:
+	docker compose stop graphite
+
+# Failure demo: stop PostgreSQL. The app stays up and answers with errors
+chaos-db:
+	docker compose stop db
+
+# Failure demo: a memory limit far below what the app needs. The kernel kills the process
+# (not a manual stop), so the restart policy brings it back, again and again
+# $$(...) is the shell's: the id of the app container
+chaos-app:
+	docker update --memory 40m --memory-swap 40m $$(docker compose ps -q app)
+
+# Undo every chaos-* command: start the stopped services, recreate the app with its real limit
+restore:
+	docker compose start db redis graphite
+	docker compose up -d --force-recreate --wait app
 
 # Apply the database migrations that are not applied yet (the database must be running: make db)
 migrate:

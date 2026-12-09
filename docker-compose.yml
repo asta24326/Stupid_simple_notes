@@ -20,6 +20,9 @@ services:
       - pgdata:/var/lib/postgresql/data #pgdata lives separately from container
     networks:
       - backend
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 512m
+    restart: unless-stopped
 
   redis:
     image: redis:8.12-alpine
@@ -37,6 +40,37 @@ services:
       - backend
       # backend only and no ports: Redis has no password by default, so nobody outside may reach it
     restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 128m
+
+  graphite:
+    image: graphiteapp/graphite-statsd:1.1.10-5
+    volumes:
+      - graphite_data:/opt/graphite/storage
+      - ./graphite/storage-schemas.conf:/opt/graphite/conf/storage-schemas.conf:ro
+      - ./graphite/statsd-udp.js:/opt/statsd/config/udp.js:ro
+    networks:
+      - metrics
+    restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 512m
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    networks:
+      - metrics
+      - monitoring
+    restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 512m
 
   # ----- Migrate service (one-shot: applies SQL migrations and exits)
   migrate:
@@ -73,14 +107,17 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      # ${NAME:-default} = take NAME from .env; if it is missing or empty, use the default (INFO)
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       POSTGRES_POOL_MIN_SIZE: ${POSTGRES_POOL_MIN_SIZE:-2}
       POSTGRES_POOL_MAX_SIZE: ${POSTGRES_POOL_MAX_SIZE:-10}
       POSTGRES_POOL_TIMEOUT_SECONDS: ${POSTGRES_POOL_TIMEOUT_SECONDS:-2.0}
-      # ${NAME:-default} = take NAME from .env; if it is missing or empty, use the default (INFO)
-      REDIS_HOST: redis
-       # service name of Redis in the Compose network; app has no depends_on redis on purpose:
+      NOTES_COUNT_INTERVAL_SECONDS: ${NOTES_COUNT_INTERVAL_SECONDS:-3600}
+      # service name of Redis in the Compose network; app has no depends_on redis on purpose:
       # it must start and work even when Redis is down (as the cache is optional)
+      REDIS_HOST: redis
+      # service name of Graphite in the metrics network; no depends_on: metrics are optional
+      STATSD_HOST: graphite
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -102,6 +139,9 @@ services:
     networks:
       - frontend
       - backend
+      - metrics
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 256m
       
   ### ---- NGINX Service
   nginx:
@@ -118,15 +158,38 @@ services:
       app:
         condition: service_healthy
     networks:
-      - frontend    
+      - frontend
+    restart: unless-stopped
+    # hard memory ceiling: above it the container is killed
+    mem_limit: 64m
+
+  # ----- Demo traffic (only with: docker compose --profile demo up -d)
+  simulator:
+    image: python:3.14-slim
+    profiles: ["demo"]
+    command: ["python", "-u", "/scripts/simulate_users.py", "--url", "http://nginx", "--users", "7"]
+    volumes:
+      - ./scripts:/scripts:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - frontend
+    mem_limit: 64m
+    restart: unless-stopped
 
 # volumes=tom, it's list of attached folders, - starts the list
 volumes:
   pgdata: #empty values means - use default
+  graphite_data:
+  grafana_data:
 networks:
   frontend:
   backend:
     internal: true
+  metrics:
+    internal: true
+  monitoring:
   # frontend = normal network: nginx lives here (the host can reach its port 80) and app lives here so nginx can reach it
   # backend = "internal: true": no route to or from the outside world; app, migrate and db talk here
   # nginx is NOT in backend, so it cannot reach the database (least privilege)

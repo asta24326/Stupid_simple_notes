@@ -1,0 +1,11 @@
+# version of the provisioning file format
+apiVersion: 1
+
+providers:
+  # any name for this source of dashboards
+  - name: notes
+    # type file = read dashboards from JSON files
+    type: file
+    options:
+      # folder INSIDE the Grafana container with the JSON files
+      path: /etc/grafana/dashboards

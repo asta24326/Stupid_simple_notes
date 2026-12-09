@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     redis_port: int = 6379
     cache_ttl_seconds: int = 60
     redis_timeout_seconds: float = 0.2
+    # StatsD receives the metrics over UDP; in Compose the host is the graphite service
+    statsd_host: str = "localhost"
+    statsd_port: int = 8125
 
     # Where to read variables from (.env one level up) and how to handle unknown keys:
     # extra="ignore" silently ignores variables not defined on Settings.
@@ -32,3 +35,6 @@ class Settings(BaseSettings):
     postgres_pool_min_size: int = 2
     postgres_pool_max_size: int = 10
     postgres_pool_timeout_seconds: float = 2.0
+
+    # How often the number of notes is counted and sent as a gauge
+    notes_count_interval_seconds: float = 3600.0

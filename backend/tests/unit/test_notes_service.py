@@ -4,12 +4,12 @@ import pytest
 
 from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
 from app.services.notes_service import MAX_TEXT_LENGTH, NotesService
-from tests.fakes import FakeNotesRepository, FakeUnitOfWork
+from tests.fakes import FakeMetrics, FakeNotesRepository, FakeUnitOfWork
 
 
 def make_service() -> NotesService:
     """Build a service on a fresh repository and a fake transaction boundary."""
-    return NotesService(FakeNotesRepository(), FakeUnitOfWork())
+    return NotesService(FakeNotesRepository(), FakeUnitOfWork(), FakeMetrics())
 
 
 def test_create_note_returns_note_with_text():
@@ -132,7 +132,7 @@ def test_delete_note_raises_when_note_is_missing():
 def test_create_note_commits_once():
     """A successful write is one committed transaction."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
 
     service.create_note("saved")
 
@@ -143,7 +143,7 @@ def test_create_note_commits_once():
 def test_invalid_text_does_not_open_a_transaction():
     """Text is checked before the block, so a rejected note touches no transaction."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
 
     with pytest.raises(EmptyTextError):
         service.create_note("")
@@ -155,7 +155,7 @@ def test_invalid_text_does_not_open_a_transaction():
 def test_update_of_a_missing_note_rolls_back():
     """NoteNotFoundError raised inside the block ends with rollback."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
 
     with pytest.raises(NoteNotFoundError):
         service.update_note(99, "new")
@@ -167,7 +167,7 @@ def test_update_of_a_missing_note_rolls_back():
 def test_delete_of_a_missing_note_rolls_back():
     """The same for delete."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
 
     with pytest.raises(NoteNotFoundError):
         service.delete_note(99)
@@ -221,7 +221,7 @@ def test_delete_notes_removes_all_requested_notes():
     """Deleting several existing notes removes exactly them in one committed transaction."""
     # We need our own unit of work object to read its counters after the call
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
     first_note = service.create_note("first")
     second_note = service.create_note("second")
     third_note = service.create_note("third")
@@ -241,7 +241,7 @@ def test_delete_notes_removes_all_requested_notes():
 def test_delete_notes_with_a_missing_id_rolls_back_and_names_it():
     """If any id is missing, the whole batch fails: one rollback, no commit."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
     existing_note = service.create_note("exists")
     commits_before = unit_of_work.commits
 
@@ -256,7 +256,7 @@ def test_delete_notes_with_a_missing_id_rolls_back_and_names_it():
 def test_delete_notes_ignores_repeated_ids():
     """The same id twice is not an error: the note is deleted once."""
     unit_of_work = FakeUnitOfWork()
-    service = NotesService(FakeNotesRepository(), unit_of_work)
+    service = NotesService(FakeNotesRepository(), unit_of_work, FakeMetrics())
     created_note = service.create_note("to delete")
     commits_before = unit_of_work.commits
 
