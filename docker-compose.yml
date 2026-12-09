@@ -112,6 +112,7 @@ services:
       POSTGRES_POOL_MIN_SIZE: ${POSTGRES_POOL_MIN_SIZE:-2}
       POSTGRES_POOL_MAX_SIZE: ${POSTGRES_POOL_MAX_SIZE:-10}
       POSTGRES_POOL_TIMEOUT_SECONDS: ${POSTGRES_POOL_TIMEOUT_SECONDS:-2.0}
+      NOTES_COUNT_INTERVAL_SECONDS: ${NOTES_COUNT_INTERVAL_SECONDS:-3600}
       # service name of Redis in the Compose network; app has no depends_on redis on purpose:
       # it must start and work even when Redis is down (as the cache is optional)
       REDIS_HOST: redis

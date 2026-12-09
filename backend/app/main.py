@@ -1,3 +1,4 @@
+import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 
@@ -19,6 +20,7 @@ from app.handlers.metrics_middleware import make_metrics_middleware
 from app.handlers.middleware import request_id_middleware
 from app.handlers.notes_handler import get_notes_service, router
 from app.logging_config import configure_logging
+from app.metrics.notes_total import report_notes_total_forever
 from app.metrics.statsd_metrics import StatsdMetrics
 from app.repositories.cached_notes_repository import CachedNotesRepository
 from app.repositories.db.health import is_database_available
@@ -64,11 +66,21 @@ pool = ConnectionPool(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Open the connection pool at startup and close it at shutdown."""
+    """Open the pool and start counting notes at startup; stop both at shutdown."""
     pool.open()
+    stop_reporting = threading.Event()
+    reporter = threading.Thread(
+        target=report_notes_total_forever,
+        args=(pool, metrics, settings.notes_count_interval_seconds, stop_reporting),
+        daemon=True,
+    )
+    reporter.start()
     try:
         yield
     finally:
+        # stop the reporter first: it uses the pool, which is closed right after
+        stop_reporting.set()
+        reporter.join()
         pool.close()
 
 

@@ -35,3 +35,6 @@ class Settings(BaseSettings):
     postgres_pool_min_size: int = 2
     postgres_pool_max_size: int = 10
     postgres_pool_timeout_seconds: float = 2.0
+
+    # How often the number of notes is counted and sent as a gauge
+    notes_count_interval_seconds: float = 3600.0
