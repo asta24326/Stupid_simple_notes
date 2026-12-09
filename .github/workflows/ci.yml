@@ -41,7 +41,7 @@ jobs:
         run: docker compose -f docker-compose.yml exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB}" -tAc "SELECT 1"'
 
       - name: Check Nginx serves static page
-        run: curl -f http://localhost/ | grep "Notes App"
+        run: curl -f http://localhost/ | grep "Stupid simple notes taker"
         # curl -f = fail: if response is 400+, then it has non zero exit code
 
       - name: Check GET /api/health returns 200
