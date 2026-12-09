@@ -70,7 +70,7 @@ services:
       - monitoring
     restart: unless-stopped
     # hard memory ceiling: above it the container is killed
-    mem_limit: 256m
+    mem_limit: 512m
 
   # ----- Migrate service (one-shot: applies SQL migrations and exits)
   migrate:
@@ -162,6 +162,21 @@ services:
     restart: unless-stopped
     # hard memory ceiling: above it the container is killed
     mem_limit: 64m
+
+  # ----- Demo traffic (only with: docker compose --profile demo up -d)
+  simulator:
+    image: python:3.14-slim
+    profiles: ["demo"]
+    command: ["python", "-u", "/scripts/simulate_users.py", "--url", "http://nginx", "--users", "7"]
+    volumes:
+      - ./scripts:/scripts:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - frontend
+    mem_limit: 64m
+    restart: unless-stopped
 
 # volumes=tom, it's list of attached folders, - starts the list
 volumes:
