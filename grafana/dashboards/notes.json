@@ -210,7 +210,7 @@
           },
           "refCount": 0,
           "refId": "A",
-          "target": "alias(summarize(stats_counts.notes.created, '1min', 'sum', false), 'created')",
+          "target": "alias(transformNull(summarize(stats_counts.notes.created, '1min', 'sum', false), 0), 'created')",
           "textEditor": true
         },
         {
@@ -221,7 +221,7 @@
           "hide": false,
           "refCount": 0,
           "refId": "B",
-          "target": "alias(summarize(stats_counts.notes.updated, '1min', 'sum', false), 'updated')",
+          "target": "alias(transformNull(summarize(stats_counts.notes.updated, '1min', 'sum', false), 0), 'updated')",
           "textEditor": true
         },
         {
@@ -232,7 +232,7 @@
           "hide": false,
           "refCount": 0,
           "refId": "C",
-          "target": "alias(summarize(stats_counts.notes.deleted, '1min', 'sum', false), 'deleted')",
+          "target": "alias(transformNull(summarize(stats_counts.notes.deleted, '1min', 'sum', false), 0), 'deleted')",
           "textEditor": true
         }
       ],
@@ -429,7 +429,7 @@
           },
           "refCount": 0,
           "refId": "A",
-          "target": "alias(summarize(stats_counts.cache.fallback, '1min', 'sum', false), 'fallback')",
+          "target": "alias(transformNull(summarize(stats_counts.cache.fallback, '1min', 'sum', false), 0), 'fallback')",
           "textEditor": true
         }
       ],
@@ -648,7 +648,7 @@
           },
           "refCount": 0,
           "refId": "A",
-          "target": "alias(summarize(sumSeries(stats_counts.http.*.api.notes.status.4xx, stats_counts.http.*.api.notes.*.status.4xx), '1min', 'sum', false), '4xx')",
+          "target": "alias(transformNull(summarize(sumSeries(stats_counts.http.*.api.notes.status.4xx, stats_counts.http.*.api.notes.*.status.4xx), '1min', 'sum', false), 0), '4xx')",
           "textEditor": true
         },
         {
@@ -658,7 +658,7 @@
           },
           "refCount": 0,
           "refId": "B",
-          "target": "alias(summarize(sumSeries(stats_counts.http.*.api.notes.status.5xx, stats_counts.http.*.api.notes.*.status.5xx), '1min', 'sum', false), '5xx')",
+          "target": "alias(transformNull(summarize(sumSeries(stats_counts.http.*.api.notes.status.5xx, stats_counts.http.*.api.notes.*.status.5xx), '1min', 'sum', false), 0), '5xx')",
           "textEditor": true
         }
       ],
