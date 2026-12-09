@@ -11,7 +11,7 @@
 #   2. make run      start the API on http://127.0.0.1:8000 (Ctrl+C to stop)
 #
 # Whole stack in Docker (Nginx, app, PostgreSQL, Redis, Graphite, Grafana):
-#   make dc          build and start it, then open http://localhost
+#   make build          build and start it, then open http://localhost
 #   make demo        the same plus imitated users, so the dashboard has traffic
 #   make demo-stop   stop only the imitated users
 #
@@ -41,9 +41,6 @@
 #   - Skip the hooks in an emergency: git commit --no-verify / git push --no-verify
 # ============================================================
 
-# Targets are commands, not files: always run them
-.PHONY: setup dc db run fix lint test check migrate demo demo-stop load chaos-redis chaos-graphite chaos-db chaos-app restore
-
 # Put the project venv first in PATH for every command that make runs,
 # so python3 is the venv's python3 and no manual activation is needed
 export PATH := $(CURDIR)/backend/.venv/bin:$(PATH)
@@ -58,8 +55,8 @@ setup:
 db:
 	docker compose up -d --wait db
 
-# Start whole docker compose network
-dc:
+# Start whole docker compose network:
+build:
 	docker compose up -d --build --wait
 
 # Start the whole stack plus the demo users (imitated traffic for the dashboard)
@@ -120,3 +117,6 @@ test:
 # Full check: lint, format check and tests (pre-push hook and CI)
 check:
 	./scripts/check.sh
+
+# Targets are commands, not files: always run them
+.PHONY: setup build db run fix lint test check migrate demo demo-stop load chaos-redis chaos-graphite chaos-db chaos-app restore

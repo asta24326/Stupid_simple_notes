@@ -4,8 +4,11 @@ A small notes service built from scratch: a layered **FastAPI** backend on top o
 
 Source: https://github.com/asta24326/Stupid_simple_notes
 
+![Notes App in the browser](docs/frontend.png)
+
 ## Features
 
+- A browser interface (plain HTML, CSS and JS, served by Nginx): list with "Load more", create, edit, delete with a confirmation window, error messages under the field
 - List notes, newest first, with pagination (`limit`, `offset`)
 - Read, create, update and delete a note
 - Text rules: not empty, at most 10000 characters

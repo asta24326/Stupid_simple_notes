@@ -326,7 +326,7 @@ The CI starts the stack with `docker compose up --build --wait` and calls it fro
 | Check | What it proves |
 |---|---|
 | database answers `SELECT 1` | Postgres is up |
-| `GET /` contains "Notes App" | Nginx serves the static page |
+| `GET /` contains "Stupid simple notes taker" | Nginx serves the static page |
 | `GET /api/health` is 200 with a `status` field | Nginx → app → database works |
 | `GET /api/notes` is 200 | the list endpoint works on the real database |
 | `POST /api/notes` is 201, then the note is in the list | write and read on the real database |
