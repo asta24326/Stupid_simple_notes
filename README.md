@@ -1,11 +1,11 @@
 # Notes App
- 
+
 A small notes service built from scratch: a layered **FastAPI** backend on top of **PostgreSQL**, with request tracing and structured logging.
- 
+
 Source: https://github.com/asta24326/Stupid_simple_notes
- 
+
 ## Features
- 
+
 - List notes, newest first, with pagination (`limit`, `offset`)
 - Read, create, update and delete a note
 - Text rules: not empty, at most 10000 characters
@@ -15,29 +15,30 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 - Health check `GET /api/health`: `200` when the database answers, `503` when it does not
 - Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
 - PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
-- Request, note and cache metrics (StatsD, Graphite) with a ready Grafana dashboard; the API keeps working without them
+- Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
+- A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
 - Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
 
 ## Architecture
- 
+
 ```
 Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
                                                               └─────────▶ PostgreSQL (on a miss)
               │
               └── middleware: request id, one log line per request, request metrics
 ```
- 
-| Layer | Role |
-|---|---|
-| `handlers` | HTTP only: routes, status codes, mapping domain errors to responses |
-| `services` | business rules: text validation, log events. Knows nothing about HTTP or SQL |
-| `repositories` | storage behind an interface; the real one talks to PostgreSQL, and a cached one in front of it reads through Redis |
-| `cache` | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/cache/`) |
+
+| Layer            | Role                                                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handlers`     | HTTP only: routes, status codes, mapping domain errors to responses                                                                                |
+| `services`     | business rules: text validation, log events. Knows nothing about HTTP or SQL                                                                       |
+| `repositories` | storage behind an interface; the real one talks to PostgreSQL, and a cached one in front of it reads through Redis                                 |
+| `cache`        | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/cache/`)                             |
 | `unit of work` | transaction boundary (`repositories/db/unit_of_work.py`): commit on success, rollback on error; a wrapper cleans the cache only after the commit |
- 
+
 Each layer depends on the next one only through an interface, so the tests replace the database with in-memory fakes.
- 
+
 ```
 backend/
   app/
@@ -57,7 +58,7 @@ backend/
     unit/              one class at a time, dependencies replaced by fakes
     component/         several layers together on fakes (handlers, service with the cache)
 ```
- 
+
 ## Run the whole stack in Docker
 
 Requirements: Docker with Docker Compose.
@@ -78,15 +79,16 @@ Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
                           app ──UDP──▶ graphite ◀── grafana :3000
 ```
 
-| Service | Role |
-|---|---|
-| `nginx` | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app` |
-| `app` | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200` |
-| `migrate` | one-shot job from the same image: `python -m app.migrate`, then it exits |
-| `db` | PostgreSQL 16, data in the volume `pgdata` |
-| `redis` | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk |
-| `graphite` | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data` |
-| `grafana` | dashboards, published only on `127.0.0.1:3000` |
+| Service       | Role                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `nginx`     | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app`                                  |
+| `app`       | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200`                                             |
+| `migrate`   | one-shot job from the same image: `python -m app.migrate`, then it exits                                          |
+| `db`        | PostgreSQL 16, data in the volume `pgdata`                                                                        |
+| `redis`     | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk                                 |
+| `graphite`  | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data`                          |
+| `grafana`   | dashboards, published only on `127.0.0.1:3000`                                                                    |
+| `simulator` | only with the profile `demo` (`make demo`): imitated users that create, read, change and delete their own notes |
 
 **Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`. `app` does not wait for `redis` or `graphite`: the cache and the metrics are optional.
 
@@ -95,9 +97,9 @@ Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
 **Settings:** database user, password and name and `GRAFANA_ADMIN_PASSWORD` come from `.env` (Compose refuses to start without the Grafana password). Grafana stores that password when it creates its volume, so a later change of `.env` does not change it. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
 
 ## Run locally (development)
- 
+
 Requirements: Python 3.14, Docker with Docker Compose, `make`.
- 
+
 ```bash
 git clone https://github.com/asta24326/Stupid_simple_notes
 cd Stupid_simple_notes
@@ -107,15 +109,15 @@ make db      # start PostgreSQL in Docker
 make migrate # create the tables
 make run     # start the API with auto-reload
 ```
- 
+
 The API listens on http://localhost:8000. Interactive documentation (Swagger UI) is at http://localhost:8000/docs.
 
 `make db` can reach PostgreSQL on `127.0.0.1:5432` because `docker-compose.override.yml` publishes that port; Compose reads this file automatically. CI and production run `docker compose -f docker-compose.yml`, which ignores it, so there the database has no published port.
- 
+
 All settings live in `.env`; `.env.example` lists every variable with a comment.
- 
+
 Other commands:
- 
+
 ```bash
 make test    # run the tests
 make fix     # auto-format and fix lint errors
@@ -160,11 +162,11 @@ purge (physical removal of old rows) has to be done separately.
 
 **Alternatives.**
 
-| Approach | When it fits |
-|---|---|
-| Hard delete (`DELETE FROM`) | no need to recover, privacy requires real erasure |
-| Soft delete (`deleted_at`) | recovery or audit matters, tables are small or medium (this project) |
-| Archiving (move old rows to an archive table or detach old partitions) | very large tables, old data is almost never read |
+| Approach                                                               | When it fits                                                         |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Hard delete (`DELETE FROM`)                                          | no need to recover, privacy requires real erasure                    |
+| Soft delete (`deleted_at`)                                           | recovery or audit matters, tables are small or medium (this project) |
+| Archiving (move old rows to an archive table or detach old partitions) | very large tables, old data is almost never read                     |
 
 **Batch delete.** `POST /api/notes/batch-delete` with `{"ids": [1, 2, 3]}`
 (1 to 100 ids) deletes all of them in one transaction: if any id does not
@@ -180,12 +182,12 @@ Reads of a note or a page of the list go to Redis first. On a miss the app reads
 - **Not cached:** a note that does not exist. An empty page is cached.
 - **Redis is optional:** when it is down or slow (timeout 0.2 s, no retries) the cache logs a `WARNING` and every request is answered from the database. A damaged entry in the cache is treated as a miss and rewritten.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `REDIS_HOST` | `localhost` (`redis` in Compose) | where Redis is |
-| `REDIS_PORT` | `6379` | its port |
-| `CACHE_TTL_SECONDS` | `60` | how long an entry lives |
-| `REDIS_TIMEOUT_SECONDS` | `0.2` | timeout for connecting to and waiting for Redis |
+| Variable                  | Default                              | Meaning                                         |
+| ------------------------- | ------------------------------------ | ----------------------------------------------- |
+| `REDIS_HOST`            | `localhost` (`redis` in Compose) | where Redis is                                  |
+| `REDIS_PORT`            | `6379`                             | its port                                        |
+| `CACHE_TTL_SECONDS`     | `60`                               | how long an entry lives                         |
+| `REDIS_TIMEOUT_SECONDS` | `0.2`                              | timeout for connecting to and waiting for Redis |
 
 The cache works in the Docker stack. `make run` starts only the API and no Redis is published to your computer, so locally it runs without the cache (and writes the warnings). To watch the cache in the stack: `docker compose exec redis redis-cli MONITOR`, then call the API.
 
@@ -201,10 +203,10 @@ The app keeps a pool of PostgreSQL connections instead of opening a new one for 
 - **Giving back:** after every request (also after an error) the open transaction is rolled back and the connection returns to the pool. Writes are committed by the unit of work, never by the pool.
 - The health check opens its own short connection and does not use the pool, so it still tells the truth when the pool is full.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `POSTGRES_POOL_MIN_SIZE` | `2` | connections that stay open |
-| `POSTGRES_POOL_MAX_SIZE` | `10` | the most connections the app opens |
+| Variable                          | Default | Meaning                                        |
+| --------------------------------- | ------- | ---------------------------------------------- |
+| `POSTGRES_POOL_MIN_SIZE`        | `2`   | connections that stay open                     |
+| `POSTGRES_POOL_MAX_SIZE`        | `10`  | the most connections the app opens             |
 | `POSTGRES_POOL_TIMEOUT_SECONDS` | `2.0` | how long a request waits for a free connection |
 
 Sizing: more connections are not faster. A common start is 5-20 per app instance; the sum over all instances must stay below `max_connections` of PostgreSQL (keep about 10 spare). `MIN_SIZE` must not be larger than `MAX_SIZE`, otherwise the app does not start.
@@ -215,13 +217,14 @@ How it is built: see [docs/architecture.md](docs/architecture.md#connection-pool
 
 ## Metrics
 
-The app sends metrics to StatsD over UDP: requests, errors and duration per route template, created / updated / deleted notes, and cache hits, misses and fallbacks. Graphite stores them, and the dashboard `Notes` in Grafana is provisioned from `grafana/dashboards/notes.json`, so it is there after the first start. A stopped metrics system does not stop the API: sending never waits, and network errors are logged at most once a minute.
+The app sends metrics to StatsD over UDP: requests, errors and duration per route template, created / updated / deleted notes, the total number of notes (a gauge, counted once an hour), and cache hits, misses and fallbacks. Graphite stores them, and the dashboard `Notes` in Grafana is provisioned from `grafana/dashboards/notes.json`, so it is there after the first start. A stopped metrics system does not stop the API: sending never waits, and network errors are logged at most once a minute.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `STATSD_HOST` | `localhost` (`graphite` in Compose) | where StatsD is |
-| `STATSD_PORT` | `8125` | its UDP port |
-| `GRAFANA_ADMIN_PASSWORD` | none, required by Compose | password of the Grafana user `admin` |
+| Variable                         | Default                                 | Meaning                                                                                                |
+| -------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `STATSD_HOST`                  | `localhost` (`graphite` in Compose) | where StatsD is                                                                                        |
+| `STATSD_PORT`                  | `8125`                                | its UDP port                                                                                           |
+| `NOTES_COUNT_INTERVAL_SECONDS` | `3600`                                | how often the number of notes is counted (set it to `10` to watch the panel `Notes in total` move) |
+| `GRAFANA_ADMIN_PASSWORD`       | none, required by Compose               | password of the Grafana user `admin`                                                                 |
 
 Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md).
 
@@ -231,59 +234,63 @@ Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md)
 
 Memory measured with `docker stats`, idle and under `ab -n 20000 -c 20 http://localhost/api/notes` (about 670 requests per second, no failures, p99 49 ms):
 
-| Service | Idle | Under load | `mem_limit` |
-|---|---|---|---|
-| `app` | 62 MiB | 67 MiB | 256 MB |
-| `db` | 22 MiB | 33 MiB | 512 MB |
-| `redis` | 12 MiB | 12 MiB | 128 MB |
-| `nginx` | 17 MiB | 21 MiB | 64 MB |
-| `graphite` | 237 MiB | 240 MiB | 512 MB |
-| `grafana` | 73 MiB | 73 MiB | 256 MB |
+| Service      | Idle    | Under load | `mem_limit` |
+| ------------ | ------- | ---------- | ------------- |
+| `app`      | 62 MiB  | 67 MiB     | 256 MB        |
+| `db`       | 22 MiB  | 33 MiB     | 512 MB        |
+| `redis`    | 12 MiB  | 12 MiB     | 128 MB        |
+| `nginx`    | 17 MiB  | 21 MiB     | 64 MB         |
+| `graphite` | 237 MiB | 240 MiB    | 512 MB        |
+| `grafana`  | 73 MiB  | 73 MiB     | 512 MB        |
 
-Under this load `app` used 120-140 % CPU while its memory hardly changed: the processor is the first limit. The limits are starting values from a short test on a small database; on a real server they would be adjusted from memory graphs over weeks. A container above its limit is killed and restarted (`restart: unless-stopped`).
+Under this load `app` used 120-140 % CPU while its memory hardly changed: the processor is the first limit. The limits are starting values from a short test on a small database; on a real server they would be adjusted from memory graphs over weeks. A container above its limit is killed and restarted (`restart: unless-stopped`). Grafana first got 256 MB; with the dashboard open it sat at the limit (most of it file cache, the limit was reached over a thousand times, no kill) and was raised to 512 MB.
+
+## Demo
+
+`make demo` starts the stack with imitated users, so the dashboard has traffic. `make chaos-redis`, `make chaos-graphite`, `make chaos-db` and `make chaos-app` break one part at a time, `make restore` brings everything back, `make load` adds heavy read load. The story, the recorded answers and two Docker traps (a manual stop is never restarted) are in [docs/demo.md](docs/demo.md).
 
 ## API
- 
+
 Base URL: `http://localhost/api` in the Docker stack (through Nginx), or `http://localhost:8000/api` with `make run`. Requests and responses use JSON.
- 
-| Method | Path | Success | Description |
-|---|---|---|---|
-| `GET` | `/api/health` | `200` | health check: the app is up and the database answers (`503` otherwise) |
-| `GET` | `/api/notes` | `200` | list notes, newest first |
-| `GET` | `/api/notes/{id}` | `200` | one note |
-| `POST` | `/api/notes` | `201` | create a note |
-| `PUT` | `/api/notes/{id}` | `200` | replace the text of a note |
-| `DELETE` | `/api/notes/{id}` | `204` | soft delete a note, no response body |
-| `POST` | `/api/notes/batch-delete` | `204` | soft delete up to 100 notes in one transaction (all or none), no response body |
- 
+
+| Method     | Path                        | Success | Description                                                                    |
+| ---------- | --------------------------- | ------- | ------------------------------------------------------------------------------ |
+| `GET`    | `/api/health`             | `200` | health check: the app is up and the database answers (`503` otherwise)       |
+| `GET`    | `/api/notes`              | `200` | list notes, newest first                                                       |
+| `GET`    | `/api/notes/{id}`         | `200` | one note                                                                       |
+| `POST`   | `/api/notes`              | `201` | create a note                                                                  |
+| `PUT`    | `/api/notes/{id}`         | `200` | replace the text of a note                                                     |
+| `DELETE` | `/api/notes/{id}`         | `204` | soft delete a note, no response body                                           |
+| `POST`   | `/api/notes/batch-delete` | `204` | soft delete up to 100 notes in one transaction (all or none), no response body |
+
 A note looks like this:
- 
+
 ```json
 {"id": 1, "text": "Buy milk", "created_at": "2026-11-26T19:40:01.123456"}
 ```
- 
+
 ### `GET /api/notes`
- 
+
 Query parameters:
- 
-| Parameter | Rules | Default |
-|---|---|---|
-| `limit` | integer from 1 to 100 | 50 |
-| `offset` | integer, 0 or more | 0 |
- 
+
+| Parameter  | Rules                 | Default |
+| ---------- | --------------------- | ------- |
+| `limit`  | integer from 1 to 100 | 50      |
+| `offset` | integer, 0 or more    | 0       |
+
 ```bash
 curl "http://localhost:8000/api/notes?limit=2&offset=1"
 ```
- 
+
 ### `POST /api/notes` and `PUT /api/notes/{id}`
- 
+
 Body: `{"text": "..."}`, a non-empty string of at most 10000 characters.
- 
+
 ```bash
 curl -X POST -H "Content-Type: application/json" \
   -d '{"text":"Buy milk"}' http://localhost:8000/api/notes
 ```
- 
+
 ### `GET /api/health`
 
 Opens a connection to the database (it waits at most 2 seconds) and runs `SELECT 1`.
@@ -298,60 +305,60 @@ curl -i http://localhost/api/health
 The check runs only when someone calls it. In the Docker stack the container healthcheck calls it every 10 seconds, so a stopped database shows up in the log and as `unhealthy` within one interval.
 
 ### Errors
- 
+
 Every error has the same format:
- 
+
 ```json
 {"detail": "message"}
 ```
- 
-| Status | When |
-|---|---|
-| `400 Bad Request` | text is empty or longer than 10000 characters |
-| `404 Not Found` | no note with this id |
-| `422 Unprocessable Entity` | wrong type (for example a number instead of a string) or `limit`/`offset` out of range; FastAPI checks this before our code runs. The response is always `{"detail": "Invalid request data"}`; which field was wrong is only written to the log |
-| `500 Internal Server Error` | unexpected error; the response has no details, they are only written to the log |
-| `503 Service Unavailable` | `GET /api/health`: the database does not answer; any other route: no free database connection in time (`{"detail": "Service is busy, try again later"}`) |
- 
+
+| Status                        | When                                                                                                                                                                                                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400 Bad Request`           | text is empty or longer than 10000 characters                                                                                                                                                                                                         |
+| `404 Not Found`             | no note with this id                                                                                                                                                                                                                                  |
+| `422 Unprocessable Entity`  | wrong type (for example a number instead of a string) or `limit`/`offset` out of range; FastAPI checks this before our code runs. The response is always `{"detail": "Invalid request data"}`; which field was wrong is only written to the log |
+| `500 Internal Server Error` | unexpected error; the response has no details, they are only written to the log                                                                                                                                                                       |
+| `503 Service Unavailable`   | `GET /api/health`: the database does not answer; any other route: no free database connection in time (`{"detail": "Service is busy, try again later"}`)                                                                                          |
+
 ## Logging
- 
+
 Logs go to **stdout**, the place where Docker and hosting platforms collect them. One line looks like this:
- 
+
 ```
 2026-11-26 19:40:01,123 INFO [request_id:ab12cd34] app.handlers.middleware: POST /api/notes -> 201 (3.2 ms)
 ```
- 
+
 ### Request id
- 
+
 Every request gets an id that appears in the response header `X-Request-Id` and in every log line written while the request is handled.
- 
+
 - If the client sends `X-Request-Id` and it matches `[A-Za-z0-9_-]{1,64}`, the service keeps it.
 - Otherwise it generates a new 8-character id. Anything else (spaces, line breaks, non-ASCII characters, more than 64 characters) is rejected, so a client cannot forge log lines.
-To see everything that happened during one request:
- 
+  To see everything that happened during one request:
+
 ```bash
 curl -i -H "X-Request-Id: demo-1" http://localhost:8000/api/notes
 make run | grep demo-1
 ```
- 
+
 ### Levels
- 
-| Level | What is written |
-|---|---|
-| `INFO` | one line per request (method, path, status, duration) and business events: `Note created id=1`, `Note updated id=1`, `Note deleted id=1` |
-| `WARNING` | mistakes of the client: rejected text (400), note not found (404), invalid request data (422: field and error type, never the value) |
-| `ERROR` | unexpected exception, written once, with the traceback |
- 
+
+| Level       | What is written                                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INFO`    | one line per request (method, path, status, duration) and business events: `Note created id=1`, `Note updated id=1`, `Note deleted id=1` |
+| `WARNING` | mistakes of the client: rejected text (400), note not found (404), invalid request data (422: field and error type, never the value)           |
+| `ERROR`   | unexpected exception, written once, with the traceback                                                                                         |
+
 Note text and other user data are never written to the log.
- 
+
 ### Configuration
- 
-| Variable | Values | Default |
-|---|---|---|
+
+| Variable      | Values                                                    | Default  |
+| ------------- | --------------------------------------------------------- | -------- |
 | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
- 
+
 Setup lives in `backend/app/logging_config.py`. It is called once at startup and is safe to call again: it replaces the handlers instead of adding new ones.
- 
+
 ## Tests
 
 ```bash
@@ -361,11 +368,11 @@ make check   # lint, format check and tests
 
 The tests do not need a database or Redis. They are split by level:
 
-| Level | Folder | What is real | What is replaced |
-|---|---|---|---|
-| Unit | `backend/tests/unit/` | one class | everything it depends on (fakes) |
-| Component | `backend/tests/component/` | several layers together (handlers, or the service with the cache layers) | PostgreSQL and Redis (in-memory fakes) |
-| End-to-end | CI | the whole Docker stack | nothing |
+| Level      | Folder                       | What is real                                                             | What is replaced                       |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------ | -------------------------------------- |
+| Unit       | `backend/tests/unit/`      | one class                                                                | everything it depends on (fakes)       |
+| Component  | `backend/tests/component/` | several layers together (handlers, or the service with the cache layers) | PostgreSQL and Redis (in-memory fakes) |
+| End-to-end | CI                           | the whole Docker stack                                                   | nothing                                |
 
 Run one level from `backend/`: `python -m pytest tests/unit` or `python -m pytest tests/component`.
 
@@ -377,6 +384,7 @@ They cover:
 - logging: one `ERROR` with traceback for an unexpected failure, `WARNING` (not `ERROR`) for client mistakes, no note text in the log, request id filter, repeated logging setup
 - the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
 - metrics: names and route templates, business counters only after a successful commit, cache hit / miss / fallback, a sending failure never raises
+- the notes counter: one gauge per count, a database failure only logged, the loop stops on a flag, and it is stopped before the pool is closed
 - the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503`
 - the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
@@ -412,10 +420,9 @@ To be done next:
 - a password for Redis if it is ever shared with other services (now it is reachable only inside the `backend` network)
 
 ## Known limitations
- 
+
 - Time stamps in logs use local time; switching logs and the database to UTC is planned.
 - While Redis is down, every call to the cache writes its own `WARNING` (up to three per request) and each one still tries to reach Redis. A circuit breaker (stop calling the cache for a few seconds after a failure and log once) would remove the noise and the extra work.
 - A request borrows a pool connection at the start and holds it until the end, also on a cache hit, so a hit saves the SQL query but not the connection. A lazy connection (borrow it only at the first SQL) would free the pool on cache hits.
 - Ids that never exist are not cached, so repeated reads of them always reach the database.
 - Redis evicts the least recently used keys when it is full. If the generation counter is evicted, the pages start again from generation `0`; stale pages are then bounded by the entry lifetime.
- 

@@ -16,7 +16,7 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 |---|---|---|---|
 | counter | how many times did it happen? | `notes.created:1\|c` | requests, created notes, cache hits |
 | timer | how long did it take? | `http.GET.api.notes.duration:12.5\|ms` | request duration |
-| gauge | how much is it right now? | `pool.busy:3\|g` | supported by the client, not used yet |
+| gauge | how much is it right now? | `notes.total:280\|g` | the number of notes |
 
 **UDP, fire-and-forget.** The app sends a datagram and does not wait for an answer, so a slow or stopped metrics system cannot make a request wait. The price: a lost metric is lost silently.
 
@@ -35,10 +35,11 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 | `notes.created`, `notes.updated`, `notes.deleted` | counter | `NotesService`, only after a successful commit |
 | `cache.hit`, `cache.miss` | counter | `CachedNotesRepository` |
 | `cache.fallback` | counter | `RedisCache`, on every failed Redis command |
+| `notes.total` | gauge | notes counter (see below), at startup and then every `NOTES_COUNT_INTERVAL_SECONDS` |
 
 `{route}` is the **route template**, not the real path: `/api/notes/{note_id}` becomes `api.notes.note_id`. So the number of metrics does not grow with the number of notes. Every unknown path becomes `unknown`, and a method outside GET, POST, PUT, DELETE becomes `OTHER`, so a client cannot create new metrics.
 
-In Graphite, counters are under `stats_counts.` and timers under `stats.timers.` (`median` is p50; `upper_95` and `upper_99` come from `percentThreshold` in `graphite/statsd-udp.js`).
+In Graphite, counters are under `stats_counts.`, gauges under `stats.gauges.` and timers under `stats.timers.` (`median` is p50; `upper_95` and `upper_99` come from `percentThreshold` in `graphite/statsd-udp.js`).
 
 ## The client (`backend/app/metrics/`)
 
@@ -50,6 +51,20 @@ In Graphite, counters are under `stats_counts.` and timers under `stats.timers.`
 | the host name is resolved at startup and then every 60 s in a background thread | DNS is blocking, so it must not run inside a request; a recreated Graphite container with a new IP is picked up |
 | while no address is known, metrics are dropped | sending to a host name would run DNS inside the request |
 | `OSError` is caught and logged at most once per 60 s | a network failure must neither break a request nor flood the log |
+
+## Number of notes (gauge)
+
+`backend/app/metrics/notes_total.py` counts the notes that are not deleted (`count_notes` in `repositories/db/notes_count.py`) and sends the number as the gauge `notes.total`. It runs in a background thread started by the `lifespan` of `main.py`: it counts at once at startup, then once per `NOTES_COUNT_INTERVAL_SECONDS` (3600 by default).
+
+| Decision | Why |
+|---|---|
+| a schedule, not a count after every request | `COUNT(*)` reads many rows; at hundreds of requests per second it would be a load of its own |
+| one hour by default | the total changes slowly, the counters `notes.created` and `notes.deleted` show the fast changes |
+| a stop flag (`threading.Event`) instead of `sleep` | the thread must end before the pool is closed, and a sleeping thread cannot be woken |
+| a database failure is logged and the loop goes on | the count must never break the app |
+| StatsD repeats the last gauge value every 10 s | the graph stays continuous between two counts |
+
+Between two counts the number can be up to an hour old; after a restart of Graphite alone the panel stays empty until the next count.
 
 ## Dashboard
 
@@ -63,8 +78,13 @@ In Graphite, counters are under `stats_counts.` and timers under `stats.timers.`
 | Notes per minute | created, updated, deleted |
 | Cache hit ratio | `hit / (hit + miss)` |
 | Cache fallbacks per minute | failed Redis commands; normally zero |
+| Notes in total | the gauge `notes.total` |
 
 Health checks are sent as metrics too, but the panels leave them out: Docker calls the route every 10 seconds.
+
+StatsD sends a zero for a counter only after it has seen that counter since its own start, so a quiet counter would leave a gap. The panels of counters wrap the query in `transformNull(..., 0)`, which shows a zero line instead of an empty panel.
+
+![Grafana dashboard Notes](dashboard.png)
 
 To change the dashboard: edit it in Grafana, export it (with "Export for sharing externally" off), replace `notes.json` and commit.
 
@@ -76,6 +96,7 @@ To change the dashboard: edit it in Grafana, export it (with "Export for sharing
 
 - Only network errors (`OSError`) are caught. A programming error inside the metrics code would reach the request.
 - The latency panel covers only the list route.
+- Only the app is instrumented: when the app itself is down, Nginx answers `502`, and the dashboard shows it only as missing traffic.
 - There are no alerts and no metrics of the containers themselves (memory, CPU).
 - UDP loss is invisible: a gap on a graph can mean no traffic or lost metrics.
 - The first value of a brand-new metric can be lost: carbon creates at most 50 files per minute (`MAX_CREATES_PER_MINUTE`, a timer needs about twenty), which is the likely reason a first delete was not counted. Later values are recorded.

@@ -51,7 +51,7 @@ the database repository (a decorator), so the service does not know that a cache
 
 ### Metrics
 - **Files:** `backend/app/metrics/metrics_interface.py` (contract), `backend/app/metrics/statsd_metrics.py`
-- **Does:** sends counters, timers and gauges to StatsD over UDP. One object is created in `main.py` and given to the middleware, the service, the cached repository and the Redis cache. See [metrics.md](metrics.md).
+- **Does:** sends counters, timers and gauges to StatsD over UDP. One object is created in `main.py` and given to the middleware, the service, the cached repository and the Redis cache. A background thread (`notes_total.py`, started by the `lifespan`) counts the notes with `count_notes` and sends the gauge `notes.total`. See [metrics.md](metrics.md).
 - **Must not:** wait or raise because of the network.
 
 ### Health check
@@ -145,6 +145,7 @@ app ──UDP 8125──► graphite ◄── grafana (127.0.0.1:3000)
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
 | `graphite` | `graphiteapp/graphite-statsd:1.1.10-5` | StatsD and Graphite; retention and percentiles set by files in `graphite/`; data in `graphite_data` |
 | `grafana` | `grafana/grafana:11.4.0` | data source and dashboard provisioned from `grafana/`; published on `127.0.0.1:3000` |
+| `simulator` | `python:3.14-slim` | only with the profile `demo`: runs `scripts/simulate_users.py` against `http://nginx` after `app` is healthy; CI does not start it |
 
 **Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema. `app` does **not** wait for `redis` or `graphite` on purpose: the cache and the metrics are optional and the app must work without them.
 
@@ -226,10 +227,10 @@ Before the pool every request opened a new PostgreSQL connection and closed it a
 | Moment | What happens |
 |---|---|
 | import of `main.py` | the pool object is created with `open=False`: it connects to nothing (so imports and tests need no database) |
-| startup (`lifespan`, before `yield`) | `pool.open()` opens `MIN_SIZE` connections in the background |
+| startup (`lifespan`, before `yield`) | `pool.open()` opens `MIN_SIZE` connections in the background, then the notes counter thread starts and borrows a connection from the pool |
 | a request | `provide_notes_service` calls `pool.getconn()`, builds the layers on the connection, `yield`s the service |
 | the end of a request (`finally`) | `connection.rollback()`, then `pool.putconn(connection)` |
-| shutdown (`lifespan`, after `yield`) | `pool.close()` |
+| shutdown (`lifespan`, after `yield`) | the notes counter is stopped and awaited first (it uses the pool), then `pool.close()` |
 
 **No free connection.** `getconn()` waits `POSTGRES_POOL_TIMEOUT_SECONDS`, then raises `PoolTimeout`. `provide_notes_service` catches it and raises our own `DatabaseBusyError` (with `from error`, so the cause is kept); the error mapping answers `503` and logs one `WARNING` that includes the cause. The handlers never import the pool library.
 

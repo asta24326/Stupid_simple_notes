@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (173 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (180 in total).
 
 ## Levels
 
@@ -27,6 +27,7 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | `FakeNotesRepository` | `tests/fakes.py` | in-memory repository with the same contract as the real one; counts `get_note` and `list_notes` calls (`get_note_call`, `list_notes_call`), so a test can see that the database was not asked. It has no transactions: a rollback does not restore its data |
 | `FakeUnitOfWork` | `tests/fakes.py` | records `commits` and `rollbacks`, so tests can see how a block ended; can be told to fail on `commit` |
 | `FakeRedisCache` | `tests/fakes.py` | in-memory `CacheInterface` (a dict, no expiration time) that replaces `RedisCache` in the tests of the other cache classes |
+| `FakeCountConnection`, `FakePoolForCounting` | `tests/fakes.py` | a connection that answers every query with one fixed number, and a pool for the notes counter that lends it (or fails like a busy database) and writes `open`, `connection`, `close` into one list |
 | `FakeMetrics` | `tests/fakes.py` | remembers every counter, timer and gauge instead of sending it |
 | `BrokenRedisClient`, `EmptyRedisClient` | `tests/unit/test_redis_cache_metrics.py` | a client whose every command fails, and a working one without keys |
 | `FakeRedisClient` | `tests/unit/test_redis_cache.py` | stands in for the `redis.Redis` client: keeps strings in a dict, can fail every call with a `RedisError`, counts `delete` calls. It lives in the one file that uses it |
@@ -60,6 +61,9 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Note counters | unit | `unit/test_notes_service_metrics.py` | 9 |
 | Cache hit and miss counters | unit | `unit/test_cached_notes_repository_metrics.py` | 4 |
 | Cache fallback counter | unit | `unit/test_redis_cache_metrics.py` | 5 |
+| Count of notes | unit | `unit/test_notes_count.py` | 2 |
+| Notes counter loop (`notes_total`) | unit | `unit/test_notes_total.py` | 4 |
+| Lifespan and the notes counter | component | `component/test_lifespan.py` | 1 |
 
 ## Notes service (`unit/test_notes_service.py`, unit, 25)
 
@@ -303,6 +307,18 @@ Both middlewares are registered as in `main.py`.
 | `unit/test_cached_notes_repository_metrics.py` (4) | miss then hit for a note and a page; a damaged entry is a miss |
 | `unit/test_redis_cache_metrics.py` (5) | a fallback for each failing command; a missing key is not a fallback |
 
+## Notes counter (unit 6, component 1)
+
+| Test | What it checks |
+|---|---|
+| `test_count_notes_returns_the_number_from_the_database` | the number from the first column of the first row |
+| `test_count_notes_leaves_deleted_notes_out` | the query filters `deleted_at IS NULL` |
+| `test_report_notes_total_sends_the_number_of_notes_as_a_gauge` | one gauge `notes.total` with the counted number |
+| `test_report_notes_total_logs_a_warning_and_sends_nothing_when_the_database_fails` | a database failure is one `WARNING` and no gauge |
+| `test_report_notes_total_forever_reports_at_once_and_stops_when_the_flag_is_set` | with the flag raised the loop reports once and ends without waiting |
+| `test_report_notes_total_forever_reports_again_after_the_interval` | after the interval it reports again (the loop ends itself through a metrics fake that raises the flag) |
+| `test_lifespan_stops_the_notes_counter_before_closing_the_pool` | the order is `open`, one count, `close`: the thread is finished before the pool is closed |
+
 ## End-to-end checks in CI
 
 The CI starts the stack with `docker compose up --build --wait` and calls it from outside with `curl` (steps in `.github/workflows/ci.yml`):
@@ -324,6 +340,7 @@ The CI starts the stack with `docker compose up --build --wait` and calls it fro
 | Integration with a real Redis (TTL, `INCRBY`, timeouts, `decode_responses`) | fakes cannot show real Redis behavior |
 | Rollback with real data | `FakeNotesRepository` has no transactions, so the cache tests check the cache, not the restored data |
 | Metrics in the running stack (Graphite receives, the dashboard shows data) | checked by hand only |
+| `scripts/simulate_users.py` and the `chaos-*` commands | checked by hand only |
 | That `RedisCache.set` passes the lifetime as `ex=` | invisible for a fake; an integration test with a real Redis would show it |
 | The whole chain with a broken Redis (`RedisCache` + failing client under the service) | each piece is tested alone (`RedisCache` never raises, the repository treats `None` as a miss), but not together |
 | Real pool (open at startup, size limit, `503` when exhausted, nothing leaks) | the fake pool cannot show it; it was checked by hand with ApacheBench and `pg_stat_activity` (see README, "Database connection pool") |
