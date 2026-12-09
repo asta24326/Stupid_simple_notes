@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime
 
 from app.abstract_unit_of_work import AbstractUnitOfWork
@@ -165,3 +166,44 @@ class FakeMetrics(MetricsInterface):
 
     def gauge(self, name: str, value: float) -> None:
         self.gauges[name] = value
+
+
+class FakeCountConnection:
+    """A connection that answers every query with one row holding a fixed number."""
+
+    def __init__(self, count: int) -> None:
+        self._count = count
+        self.queries: list[str] = []
+
+    def execute(self, query: str) -> "FakeCountConnection":
+        """Remember the query; the connection itself plays the cursor."""
+        self.queries.append(query)
+        return self
+
+    def fetchone(self) -> tuple[int]:
+        """Return the fixed number as a row of one column."""
+        return (self._count,)
+
+
+class FakePoolForCounting:
+    """A pool for the notes counter: it lends a FakeCountConnection, or fails like a busy database.
+    It writes open, connection and close into one list, so a test sees the order."""
+
+    def __init__(self, count: int = 0, error: Exception | None = None) -> None:
+        self.events: list[str] = []
+        self._count = count
+        self._error = error
+
+    def open(self) -> None:
+        self.events.append("open")
+
+    def close(self) -> None:
+        self.events.append("close")
+
+    @contextmanager
+    def connection(self):
+        """Raise the given error, or lend a connection for the length of the with block."""
+        self.events.append("connection")
+        if self._error is not None:
+            raise self._error
+        yield FakeCountConnection(self._count)
