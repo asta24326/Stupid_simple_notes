@@ -11,9 +11,10 @@
 #   2. make run      start the API on http://127.0.0.1:8000 (Ctrl+C to stop)
 #
 # Whole stack in Docker (Nginx, app, PostgreSQL, Redis, Graphite, Grafana):
-#   make build          build and start it, then open http://localhost
+#   make build       build and start it, then open http://localhost
 #   make demo        the same plus imitated users, so the dashboard has traffic
 #   make demo-stop   stop only the imitated users
+#   make errors      the same plus the error tracker (GlitchTip, http://localhost:8001)
 #
 # Demo of failures (the story and the expected result: docs/demo.md):
 #   make load            heavy read load with ApacheBench
@@ -45,6 +46,10 @@
 # so python3 is the venv's python3 and no manual activation is needed
 export PATH := $(CURDIR)/backend/.venv/bin:$(PATH)
 
+# The short hash of the current commit: the app reports it as the version of the code (release).
+# Every command below that runs docker compose or the app inherits it
+export SENTRY_RELEASE := $(shell git rev-parse --short HEAD 2>/dev/null)
+
 # One-time preparation: venv, packages, git hooks
 setup:
 	python3 -m venv backend/.venv
@@ -59,13 +64,17 @@ db:
 build:
 	docker compose up -d --build --wait
 
-# Start the whole stack plus the demo users (imitated traffic for the dashboard)
+# Start the whole stack plus the demo users and sentry(imitated traffic for the dashboard)
 demo:
-	docker compose --profile demo up -d --build --wait
+	docker compose --profile demo --profile errors up -d --build --wait
 
 # Stop only the demo users; the rest of the stack keeps running
 demo-stop:
 	docker compose --profile demo stop simulator
+
+# Start the whole stack plus the error tracker (GlitchTip on http://localhost:8001)
+errors:
+	docker compose --profile errors up -d --build --wait
 
 # Heavy read load: 20000 requests, 20 at a time (needs ApacheBench: the ab command)
 load:
@@ -119,4 +128,4 @@ check:
 	./scripts/check.sh
 
 # Targets are commands, not files: always run them
-.PHONY: setup build db run fix lint test check migrate demo demo-stop load chaos-redis chaos-graphite chaos-db chaos-app restore
+.PHONY: setup build db run fix lint test check migrate demo demo-stop errors load chaos-redis chaos-graphite chaos-db chaos-app restore

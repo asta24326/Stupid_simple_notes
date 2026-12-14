@@ -118,6 +118,10 @@ services:
       REDIS_HOST: redis
       # service name of Graphite in the metrics network; no depends_on: metrics are optional
       STATSD_HOST: graphite
+      # Error tracking: an empty DNS means the SDK is off; no depends_on on the tracker on purpose
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -140,6 +144,7 @@ services:
       - frontend
       - backend
       - metrics
+      - tracking
     # hard memory ceiling: above it the container is killed
     mem_limit: 256m
       
@@ -178,11 +183,61 @@ services:
     mem_limit: 64m
     restart: unless-stopped
 
+  # ------ Error tracker (only with: docker compose --profile errors up -d)
+  # its own PostgreSQL: the tracker never touches the notes database
+  glitchtip-db:
+    image: postgres:16
+    profiles: ["errors"]
+    # GlitchTip uses partitioned tables: without more locks it fails with "out of shared memory"
+    command: ["postgres", "-c", "max_locks_per_transaction=512"]
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?set GLITCHTIP_DB_PASSWORD in .env}
+      POSTGRES_DB: glitchtip
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - glitchtip_db_data:/var/lib/postgresql/data
+    networks:
+      - tracking
+    mem_limit: 256m
+    restart: unless-stopped
+
+  glitchtip:
+    image: glitchtip/glitchtip:6
+    profiles: ["errors"]
+    environment:
+      # One container does everything (web, background worker, migrations at start)
+      SERVER_ROLE: all_in_one
+      DATABASE_URL: postgres://glitchtip:${GLITCHTIP_DB_PASSWORD}@glitchtip-db:5432/glitchtip
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set GLITCHTIP_SECRET_KEY in .env}
+      # the address you open in a browser, with http://
+      GLITCHTIP_DOMAIN: http://localhost:8001
+      # emails are written to the container log, nothing is sent
+      EMAIL_URL: consolemail://
+      DEFAULT_FROM_EMAIL: glitchtip@localhost
+      # empty = no Valkey (Redis fork): PostgreSQL does the queue and the cache, less memory
+      VALKEY_URL: ""
+    depends_on:
+      glitchtip-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8000"
+    networks:
+      - tracking
+      - tracker_ui
+    mem_limit: 512m
+    restart: unless-stopped
+
 # volumes=tom, it's list of attached folders, - starts the list
 volumes:
   pgdata: #empty values means - use default
   graphite_data:
   grafana_data:
+  glitchtip_db_data:
 networks:
   frontend:
   backend:
@@ -190,6 +245,9 @@ networks:
   metrics:
     internal: true
   monitoring:
+  tracking:
+    internal: true
+  tracker_ui:
   # frontend = normal network: nginx lives here (the host can reach its port 80) and app lives here so nginx can reach it
   # backend = "internal: true": no route to or from the outside world; app, migrate and db talk here
   # nginx is NOT in backend, so it cannot reach the database (least privilege)
