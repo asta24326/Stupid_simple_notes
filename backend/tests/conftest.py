@@ -8,3 +8,5 @@ os.environ.setdefault("POSTGRES_PASSWORD", "test_password")
 # Importing main.py also configures logging. INFO would make caplog catch the log lines of
 # test setup in other tests, so the level stays at pytest's default (WARNING).
 os.environ.setdefault("LOG_LEVEL", "WARNING")
+# Tests must never send reports to a real tracker, even if .env holds a DSN
+os.environ["SENTRY_DSN"] = ""

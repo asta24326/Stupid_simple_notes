@@ -127,14 +127,21 @@ class FakeConnection:
 
 class FakeConnectionPool:
     """A pool that gives one fixed connection, or raises a given error instead.
-    It has no parent class: it only needs the two methods the code calls (duck typing)."""
+    It has no parent class: it only needs the four members the code uses."""
 
     def __init__(
-        self, events: list[str], connection: FakeConnection | None = None, error: Exception | None = None
+        self,
+        events: list[str],
+        connection: FakeConnection | None = None,
+        error: Exception | None = None,
+        pool_size: int = 10,
+        max_size: int = 10,
     ) -> None:
         self._events = events
         self._connection = connection
         self._error = error
+        self._pool_size = pool_size
+        self.max_size = max_size
         self.returned: list[FakeConnection] = []
 
     def getconn(self) -> FakeConnection:
@@ -147,6 +154,10 @@ class FakeConnectionPool:
         """Remember that the connection came back to the pool."""
         self._events.append("putconn")
         self.returned.append(connection)
+
+    def get_stats(self) -> dict[str, int]:
+        """Report how many connections the pool holds, like the real pool does."""
+        return {"pool_size": self._pool_size}
 
 
 class FakeMetrics(MetricsInterface):
