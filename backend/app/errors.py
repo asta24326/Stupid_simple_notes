@@ -16,3 +16,7 @@ class NoteNotFoundError(NoteError):
 
 class DatabaseBusyError(NoteError):
     """Raised when no database connection became free in time."""
+
+
+class DatabaseUnreachableError(NoteError):
+    """Raised when the pool cannot open connections: the database does not answer."""

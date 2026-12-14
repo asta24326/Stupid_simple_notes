@@ -3,6 +3,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextvars import Token
 
+import sentry_sdk
 from fastapi import Request, Response
 
 from app.handlers.errors import handle_unexpected_error
@@ -34,6 +35,7 @@ async def request_id_middleware(
     """Give every request an id, keep it while the request lives, return it in the response header."""
     request_id: str = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
     token: Token[str] = request_id_var.set(request_id)
+    sentry_sdk.set_tag("request_id", request_id)
     try:
         response: Response = await process_request(request, call_next)
     finally:

@@ -12,7 +12,7 @@ from app.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWor
 from app.cache.invalidation_list import InvalidationList
 from app.cache.redis_cache import RedisCache
 from app.config import Settings
-from app.errors import DatabaseBusyError
+from app.errors import DatabaseBusyError, DatabaseUnreachableError
 from app.handlers.errors import register_error_handlers
 from app.handlers.health_check_handler import healthcheck_database
 from app.handlers.health_check_handler import router as health_router
@@ -26,10 +26,12 @@ from app.repositories.cached_notes_repository import CachedNotesRepository
 from app.repositories.db.health import is_database_available
 from app.repositories.db.notes_repository import DbNotesRepository
 from app.repositories.db.unit_of_work import DbUnitOfWork
+from app.sentry_setup import init_sentry
 from app.services.notes_service import NotesService
 
 settings = Settings()
 configure_logging(settings.log_level)
+init_sentry(settings.sentry_dsn, settings.sentry_environment, settings.sentry_release)
 
 # One metrics client for the whole app: one UDP socket and one background thread
 metrics = StatsdMetrics(settings.statsd_host, settings.statsd_port)
@@ -89,7 +91,10 @@ def provide_notes_service() -> Iterator[NotesService]:
     try:
         connection = pool.getconn()
     except PoolTimeout as error:
-        raise DatabaseBusyError("No free database connection") from error
+        # all connections are open but busy: overload; fewer than the maximum: the pool cannot open more
+        if pool.get_stats()["pool_size"] >= pool.max_size:
+            raise DatabaseBusyError("No free database connection") from error
+        raise DatabaseUnreachableError("Cannot open database connections") from error
 
     try:
         invalidation_list = InvalidationList()
