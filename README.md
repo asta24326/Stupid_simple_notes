@@ -4,27 +4,11 @@ A small notes service built from scratch: a layered **FastAPI** backend on top o
 
 Source: https://github.com/asta24326/Stupid_simple_notes
 
-![Notes App in the browser](docs/frontend.png)
-
-## Features
-
-- A browser interface (plain HTML, CSS and JS, served by Nginx): list with "Load more", create, edit, delete with a confirmation window, error messages under the field
-- List notes, newest first, with pagination (`limit`, `offset`)
-- Read, create, update and delete a note
-- Text rules: not empty, at most 10000 characters
-- One error format for every failure
-- Request id on every request (`X-Request-Id`), visible in the response and in every log line
-- Logging to stdout, level set by an environment variable
-- Health check `GET /api/health`: `200` when the database answers, `503` when it does not
-- Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
-- PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
-- Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
-- Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
-- A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
-- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
-- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
-
 ## Architecture
+
+![High-level architecture of the Notes API](docs/High_level_architecture_diagram.png)
+
+See [docs/architecture.md](docs/architecture.md) for the detailed description and the architectural decisions.
 
 ```
 Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
@@ -62,6 +46,26 @@ backend/
     unit/              one class at a time, dependencies replaced by fakes
     component/         several layers together on fakes (handlers, service with the cache)
 ```
+
+## Features
+
+- List notes, newest first, with pagination (`limit`, `offset`)
+- Read, create, update and delete a note
+- Text rules: not empty, at most 10000 characters
+- One error format for every failure
+- Request id on every request (`X-Request-Id`), visible in the response and in every log line
+- Logging to stdout, level set by an environment variable
+- Health check `GET /api/health`: `200` when the database answers, `503` when it does not
+- Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
+- PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
+- Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
+- Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
+- A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
+- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
+- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
+- A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: list with "Load more", create, edit, delete
+
+![Notes App in the browser](docs/frontend.png)
 
 ## Run the whole stack in Docker
 
