@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (180 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (198 in total).
 
 ## Levels
 
@@ -33,7 +33,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | `FakeRedisClient` | `tests/unit/test_redis_cache.py` | stands in for the `redis.Redis` client: keeps strings in a dict, can fail every call with a `RedisError`, counts `delete` calls. It lives in the one file that uses it |
 | `FailingCommitUnitOfWork` | `tests/unit/test_cache_invalidation_unit_of_work.py` | a unit of work whose `commit` raises, like a database that refuses to save |
 | `FakeConnect`, `FakeConnection` | `tests/unit/test_health_repository.py` | stand in for `psycopg.connect` and its connection |
-| `FakeConnectionPool`, `FakeConnection` | `tests/fakes.py` | a pool that gives one fixed connection or raises a given error; both write `rollback` and `putconn` into one shared list, so a test sees the order of the calls |
+| `FakeConnectionPool`, `FakeConnection` | `tests/fakes.py` | a pool that gives one fixed connection or raises a given error; both write `rollback` and `putconn` into one shared list, so a test sees the order of the calls. The pool also has `max_size` and `get_stats()` (`pool_size` is a parameter; the default 10 of 10 means "full"), so a test can choose between a busy and an unreachable database |
+| `sent_events` (a fixture) | `tests/component/test_error_reporting.py` | starts the SDK through the real `init_sentry` but with a transport that collects the events in a list; turns the SDK off after the test, because the SDK is one global object |
 
 ## Summary by area
 
@@ -54,7 +55,7 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Cache after commit (`CacheInvalidationUnitOfWork`) | unit | `unit/test_cache_invalidation_unit_of_work.py` | 3 |
 | Cached repository (`CachedNotesRepository`) | unit | `unit/test_cached_notes_repository.py` | 22 |
 | Service with the cache layers | component | `component/test_notes_service_with_cache.py` | 3 |
-| Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 5 |
+| Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 6 |
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 | StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
 | Metrics middleware | component | `component/test_metrics_middleware.py` | 6 |
@@ -64,6 +65,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Count of notes | unit | `unit/test_notes_count.py` | 2 |
 | Notes counter loop (`notes_total`) | unit | `unit/test_notes_total.py` | 4 |
 | Lifespan and the notes counter | component | `component/test_lifespan.py` | 1 |
+| Error tracking setup (`init_sentry`, `remove_private_data`) | unit | `unit/test_sentry_setup.py` | 8 |
+| What reaches the tracker | component | `component/test_error_reporting.py` | 9 |
 
 ## Notes service (`unit/test_notes_service.py`, unit, 25)
 
@@ -251,9 +254,9 @@ The chain is assembled as in `main.py` (`NotesService` + `CachedNotesRepository`
 | `test_create_note_makes_the_next_list_notes_include_the_new_note` | a user creates a note and opens the list: the new note is there |
 | `test_delete_notes_with_a_missing_id_leaves_the_cache_as_it_was` | the batch is rolled back, so the cached entry and the cached page are still served from the cache |
 
-## Connection pool (`unit/test_provide_notes_service.py`, unit, 5)
+## Connection pool (`unit/test_provide_notes_service.py`, unit, 6)
 
-`main.pool` is replaced by a `FakeConnectionPool` (`monkeypatch.setattr`), and the generator `provide_notes_service` is driven by hand: `next()` gives the service, the second `next()` ends the request, `throw()` makes the handler fail. `tests/conftest.py` sets the three required `POSTGRES_*` variables (only when they are missing) and `LOG_LEVEL=WARNING`, because importing `main.py` reads the settings and configures logging.
+`main.pool` is replaced by a `FakeConnectionPool` (`monkeypatch.setattr`), and the generator `provide_notes_service` is driven by hand: `next()` gives the service, the second `next()` ends the request, `throw()` makes the handler fail. `tests/conftest.py` sets the three required `POSTGRES_*` variables (only when they are missing), `LOG_LEVEL=WARNING` and an empty `SENTRY_DSN` (always, even if `.env` holds one: a test must never send a report to a real tracker), because importing `main.py` reads the settings, configures logging and starts the SDK.
 
 | Test | What it checks |
 |---|---|
@@ -262,6 +265,7 @@ The chain is assembled as in `main.py` (`NotesService` + `CachedNotesRepository`
 | `test_provide_notes_service_gives_the_connection_back_when_the_request_fails` | the handler fails: the error goes on and the connection is still returned |
 | `test_provide_notes_service_raises_database_busy_error_when_the_pool_times_out` | `PoolTimeout` becomes `DatabaseBusyError` and the original error is its cause |
 | `test_provide_notes_service_does_not_return_a_connection_it_never_got` | on a timeout `putconn` is not called |
+| `test_provide_notes_service_raises_database_unreachable_error_when_the_pool_cannot_open_connections` | the pool timed out and holds fewer connections than its maximum: `DatabaseUnreachableError`, the cause is kept, `putconn` is not called |
 
 ## Busy database (`component/test_database_busy_handler.py`, component, 2)
 
@@ -269,6 +273,37 @@ The chain is assembled as in `main.py` (`NotesService` + `CachedNotesRepository`
 |---|---|
 | `test_database_busy_error_gives_503_in_the_usual_error_format` | `503` and `{"detail": "Service is busy, try again later"}` |
 | `test_database_busy_error_is_logged_as_one_warning` | one `WARNING`, no `ERROR` with a traceback |
+
+## Error tracking setup (`unit/test_sentry_setup.py`, unit, 8)
+
+`monkeypatch` replaces `sentry_sdk.init` with a function that writes its arguments into a list, so nothing starts and nothing touches the network.
+
+| Test | What it checks |
+|---|---|
+| `test_init_sentry_does_nothing_without_a_dsn` | an empty DSN: `False` and `init` is not called |
+| `test_init_sentry_starts_the_sdk_with_the_privacy_options` | with a DSN: environment, release, the `data_collection` options (no user info, no cookies, a white list of headers, no bodies, no variables), `include_local_variables=False`, `max_request_body_size="never"` and the filter are passed |
+| `test_init_sentry_passes_no_release_when_it_is_empty` | an empty release becomes `None` |
+| `test_init_sentry_turns_off_events_made_from_log_lines` | the logging integration makes no events: a card appears only by an explicit call |
+| `test_remove_private_data_removes_the_body_and_the_cookies` | `data` and `cookies` are removed, the rest of the request stays |
+| `test_remove_private_data_keeps_only_the_safe_headers` | a white list: `Authorization` and `Cookie` go, `User-Agent` and `X-Request-Id` stay |
+| `test_remove_private_data_lets_an_event_without_a_request_through` | an error outside a request is not touched |
+| `test_remove_private_data_leaves_no_note_text_in_the_event` | the text is in no place of the event after the filter |
+
+## What reaches the tracker (`component/test_error_reporting.py`, component, 9)
+
+A small app with the real error handlers and the request id middleware, a failing dependency, and the real SDK with a transport class that collects events (`CollectingTransport`, used by the fixture `sent_events`). The fixture turns the SDK off after each test: it is one global object, and a test must not depend on the order of the others. The note text in the leak test is built from two parts, because a traceback shows source lines and the whole text written once could appear in an event by chance.
+
+| Test | What it checks |
+|---|---|
+| `test_an_unexpected_error_is_reported_once_as_an_error` | `500`, exactly one event, level `error` |
+| `test_a_busy_database_is_reported_once_as_a_warning` | `503`, one event, level `warning`, `DatabaseBusyError` |
+| `test_an_unreachable_database_is_reported_once_as_an_error` | `503`, one event, level `error`, `DatabaseUnreachableError` |
+| `test_busy_and_unreachable_make_two_different_problems` | two exception types, so two cards |
+| `test_client_mistakes_are_not_reported` (3 cases) | `404`, `400` and `422` make no event |
+| `test_the_event_carries_the_request_id_as_a_tag` | the header `X-Request-Id` becomes the tag `request_id` |
+| `test_the_note_text_never_reaches_the_event` | a failing request with a text and a token: neither is in the event |
+
+Checked by breaking the code: with the privacy settings removed the last test fails.
 
 ## StatsD client (`unit/test_statsd_metrics.py`, unit, 9)
 
@@ -343,6 +378,7 @@ The CI starts the stack with `docker compose up --build --wait` and calls it fro
 | `scripts/simulate_users.py` and the `chaos-*` commands | checked by hand only |
 | That `RedisCache.set` passes the lifetime as `ex=` | invisible for a fake; an integration test with a real Redis would show it |
 | The whole chain with a broken Redis (`RedisCache` + failing client under the service) | each piece is tested alone (`RedisCache` never raises, the repository treats `None` as a miss), but not together |
+| The tracker itself (GlitchTip receives, groups, shows) and the busy / unreachable decision on a real pool | checked by hand (`make chaos-db`, a dump of the tracker database for the note text); the tests use a transport that collects events |
 | Real pool (open at startup, size limit, `503` when exhausted, nothing leaks) | the fake pool cannot show it; it was checked by hand with ApacheBench and `pg_stat_activity` (see README, "Database connection pool") |
 | End-to-end cache checks in CI (second read from cache, Redis stopped) | the cache is verified by hand and with unit and component tests only |
 

@@ -1,10 +1,11 @@
 import logging
 
+import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.errors import DatabaseBusyError, EmptyTextError, NoteNotFoundError, TextTooLongError
+from app.errors import DatabaseBusyError, DatabaseUnreachableError, EmptyTextError, NoteNotFoundError, TextTooLongError
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -40,13 +41,24 @@ def handle_validation_error(request: Request, error: Exception) -> JSONResponse:
 def handle_unexpected_error(request: Request, error: Exception) -> JSONResponse:
     """Anything we did not plan for: log it once with the traceback, answer 500 without details for the client."""
     logger.error("Unhandled error", exc_info=error)
+    sentry_sdk.capture_exception(error)
     return build_error_response(500, "Internal server error")
 
 
 def handle_database_busy(request: Request, error: Exception) -> JSONResponse:
     """No free database connection in time: 503, the client may retry later."""
     logger.warning("Database is busy: %s (cause: %s)", error, error.__cause__)
+    with sentry_sdk.new_scope() as scope:
+        scope.level = "warning"
+        sentry_sdk.capture_exception(error)
     return build_error_response(503, "Service is busy, try again later")
+
+
+def handle_database_unreachable(request: Request, error: Exception) -> JSONResponse:
+    """The pool cannot open new connections, the database does not answer: 503, the client may retry later."""
+    logger.error("Database is unreachable: %s (cause: %s)", error, error.__cause__)
+    sentry_sdk.capture_exception(error)
+    return build_error_response(503, "Service is temporarily unavailable, try again later")
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -56,4 +68,5 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(NoteNotFoundError, handle_not_found)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(DatabaseBusyError, handle_database_busy)
+    app.add_exception_handler(DatabaseUnreachableError, handle_database_unreachable)
     app.add_exception_handler(Exception, handle_unexpected_error)

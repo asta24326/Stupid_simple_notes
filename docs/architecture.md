@@ -41,18 +41,23 @@ the database repository (a decorator), so the service does not know that a cache
 
 ### Error mapping
 - **Files:** `backend/app/handlers/errors.py`
-- **Does:** translates domain errors into HTTP responses (`NoteNotFoundError` → 404, empty/too long text → 400, validation → 422, unexpected → 500), `DatabaseBusyError` (no free database connection in time) → 503, keeps one response format `{"detail": ...}`, logs client errors as WARNING and unexpected errors as ERROR with a traceback.
+- **Does:** translates domain errors into HTTP responses (`NoteNotFoundError` → 404, empty/too long text → 400, validation → 422, unexpected → 500), `DatabaseBusyError` (the pool is full) and `DatabaseUnreachableError` (the pool cannot open connections) → 503, keeps one response format `{"detail": ...}`, logs client errors as WARNING and unexpected errors as ERROR with a traceback. The three handlers for 500 and the two 503 also report the error to the tracker (`sentry_sdk.capture_exception`); 4xx are never reported.
 - **Must not:** invent new business rules.
 
 ### Middleware
 - **Files:** `backend/app/handlers/middleware.py` (request id and log line), `backend/app/handlers/metrics_middleware.py` (metrics)
-- **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar`), logs the request, returns the id to the client; counts the request and measures its duration under the route template. The metrics middleware is registered last, so it is the outermost and also sees the `500` answers.
+- **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar` and set as a tag of the error tracker), logs the request, returns the id to the client; counts the request and measures its duration under the route template. The metrics middleware is registered last, so it is the outermost and also sees the `500` answers.
 - **Must not:** know about specific endpoints.
 
 ### Metrics
 - **Files:** `backend/app/metrics/metrics_interface.py` (contract), `backend/app/metrics/statsd_metrics.py`
 - **Does:** sends counters, timers and gauges to StatsD over UDP. One object is created in `main.py` and given to the middleware, the service, the cached repository and the Redis cache. A background thread (`notes_total.py`, started by the `lifespan`) counts the notes with `count_notes` and sends the gauge `notes.total`. See [metrics.md](metrics.md).
 - **Must not:** wait or raise because of the network.
+
+### Error tracking
+- **Files:** `backend/app/sentry_setup.py`, the calls in `backend/app/handlers/errors.py`
+- **Does:** `init_sentry` starts the SDK once, at import of `main.py`, and does nothing without a DSN. The privacy options and the `before_send` filter keep the note text, the body, the cookies and secret headers out of every event. The SDK does not turn log lines into events: a card exists only where a handler calls `capture_exception`. See [error-tracking.md](error-tracking.md).
+- **Must not:** wait or raise because of the tracker; send anything about a 4xx.
 
 ### Health check
 - **Files:** route `backend/app/handlers/health.py`, check `backend/app/repositories/db/health.py`
@@ -134,6 +139,8 @@ app (FastAPI, Uvicorn) ──► db (PostgreSQL)
 migrate (one-shot) ──────────┘
 
 app ──UDP 8125──► graphite ◄── grafana (127.0.0.1:3000)
+
+app ──HTTP──► glitchtip ──► glitchtip-db     (only with the profile `errors`; UI on 127.0.0.1:8001)
 ```
 
 | Service | Image | Job |
@@ -145,11 +152,13 @@ app ──UDP 8125──► graphite ◄── grafana (127.0.0.1:3000)
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
 | `graphite` | `graphiteapp/graphite-statsd:1.1.10-5` | StatsD and Graphite; retention and percentiles set by files in `graphite/`; data in `graphite_data` |
 | `grafana` | `grafana/grafana:11.4.0` | data source and dashboard provisioned from `grafana/`; published on `127.0.0.1:3000` |
+| `glitchtip` | `glitchtip/glitchtip:6` | only with the profile `errors`: the error tracker (web, worker and migrations in one container); UI on `127.0.0.1:8001` |
+| `glitchtip-db` | `postgres:16` | only with the profile `errors`: the database of the tracker (volume `glitchtip_db_data`), separate from the notes database |
 | `simulator` | `python:3.14-slim` | only with the profile `demo`: runs `scripts/simulate_users.py` against `http://nginx` after `app` is healthy; CI does not start it |
 
 **Start order** (`depends_on` with conditions): `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. A failed migration stops the chain, so the app never runs on an old schema. `app` does **not** wait for `redis` or `graphite` on purpose: the cache and the metrics are optional and the app must work without them.
 
-**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana) and `monitoring` (grafana only, because an internal network cannot publish a port). `backend` and `metrics` are `internal: true`. Nginx cannot reach the database, and the monitoring services cannot reach the database or Redis.
+**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana), `monitoring` (grafana only, because an internal network cannot publish a port), `tracking` (app, glitchtip, glitchtip-db) and `tracker_ui` (glitchtip only, for the same reason). `backend`, `metrics` and `tracking` are `internal: true`. Nginx cannot reach the database, the monitoring services cannot reach the database or Redis, and the tracker cannot reach the notes database. `app` does not wait for the tracker.
 
 **Memory:** every long-running service has a `mem_limit` and restarts `unless-stopped`; the measurement is in the README.
 
@@ -232,7 +241,7 @@ Before the pool every request opened a new PostgreSQL connection and closed it a
 | the end of a request (`finally`) | `connection.rollback()`, then `pool.putconn(connection)` |
 | shutdown (`lifespan`, after `yield`) | the notes counter is stopped and awaited first (it uses the pool), then `pool.close()` |
 
-**No free connection.** `getconn()` waits `POSTGRES_POOL_TIMEOUT_SECONDS`, then raises `PoolTimeout`. `provide_notes_service` catches it and raises our own `DatabaseBusyError` (with `from error`, so the cause is kept); the error mapping answers `503` and logs one `WARNING` that includes the cause. The handlers never import the pool library.
+**No free connection.** `getconn()` waits `POSTGRES_POOL_TIMEOUT_SECONDS`, then raises `PoolTimeout`. `provide_notes_service` catches it and looks at the pool statistics: when `pool_size` has reached `max_size`, all connections are open and in use, and it raises `DatabaseBusyError` (overload, a `WARNING`); when the pool holds fewer connections, it cannot open new ones and the database does not answer, so it raises `DatabaseUnreachableError` (an outage, an `ERROR`). Both are raised `from error`, so the cause is kept, and both are a `503`. Two exception types are two cards in the tracker. The handlers never import the pool library.
 
 **Decisions**
 
@@ -268,7 +277,9 @@ Extra connections are closed by the pool only after they stay idle for `max_idle
 | `200` or `503` for the health route | Health handler |
 | Which real function fills which empty provider | `main.py` |
 | How many connections the app may open, how long a request waits | Pool settings (`config.py`), pool in `main.py` |
-| No free connection is a `503`, not a hang | `DatabaseBusyError` raised in `provide_notes_service`, mapped in Error mapping |
+| No free connection is a `503`, not a hang; busy or unreachable | `DatabaseBusyError` / `DatabaseUnreachableError` raised in `provide_notes_service`, mapped in Error mapping |
+| Which errors become a card in the tracker | Error mapping (an explicit `capture_exception` in three handlers; 4xx none) |
+| What must never leave the app in a report | `sentry_setup.py` (options and the `before_send` filter) |
 | Who starts first, who waits | Compose `depends_on` conditions |
 | Who can reach the database | Compose networks |
 | What is counted as a request, under which name | Metrics middleware |

@@ -4,26 +4,11 @@ A small notes service built from scratch: a layered **FastAPI** backend on top o
 
 Source: https://github.com/asta24326/Stupid_simple_notes
 
-![Notes App in the browser](docs/frontend.png)
-
-## Features
-
-- A browser interface (plain HTML, CSS and JS, served by Nginx): list with "Load more", create, edit, delete with a confirmation window, error messages under the field
-- List notes, newest first, with pagination (`limit`, `offset`)
-- Read, create, update and delete a note
-- Text rules: not empty, at most 10000 characters
-- One error format for every failure
-- Request id on every request (`X-Request-Id`), visible in the response and in every log line
-- Logging to stdout, level set by an environment variable
-- Health check `GET /api/health`: `200` when the database answers, `503` when it does not
-- Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
-- PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
-- Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
-- A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
-- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
-- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
-
 ## Architecture
+
+![High-level architecture of the Notes API](docs/High_level_architecture_diagram.png)
+
+See [docs/architecture.md](docs/architecture.md) for the detailed description and the architectural decisions.
 
 ```
 Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
@@ -62,6 +47,26 @@ backend/
     component/         several layers together on fakes (handlers, service with the cache)
 ```
 
+## Features
+
+- List notes, newest first, with pagination (`limit`, `offset`)
+- Read, create, update and delete a note
+- Text rules: not empty, at most 10000 characters
+- One error format for every failure
+- Request id on every request (`X-Request-Id`), visible in the response and in every log line
+- Logging to stdout, level set by an environment variable
+- Health check `GET /api/health`: `200` when the database answers, `503` when it does not
+- Redis cache for reads, cleaned after the commit; the app keeps working when Redis is down
+- PostgreSQL connection pool with a size limit; when no connection is free in time the API answers `503` instead of hanging
+- Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
+- Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
+- A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
+- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
+- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
+- A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: list with "Load more", create, edit, delete
+
+![Notes App in the browser](docs/frontend.png)
+
 ## Run the whole stack in Docker
 
 Requirements: Docker with Docker Compose.
@@ -82,20 +87,21 @@ Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
                           app ──UDP──▶ graphite ◀── grafana :3000
 ```
 
-| Service       | Role                                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `nginx`     | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app`                                  |
-| `app`       | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200`                                             |
-| `migrate`   | one-shot job from the same image: `python -m app.migrate`, then it exits                                          |
-| `db`        | PostgreSQL 16, data in the volume `pgdata`                                                                        |
-| `redis`     | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk                                 |
-| `graphite`  | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data`                          |
-| `grafana`   | dashboards, published only on `127.0.0.1:3000`                                                                    |
-| `simulator` | only with the profile `demo` (`make demo`): imitated users that create, read, change and delete their own notes |
+| Service                         | Role                                                                                                                 |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `nginx`                       | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app`                                   |
+| `app`                         | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200`                                              |
+| `migrate`                     | one-shot job from the same image: `python -m app.migrate`, then it exits                                           |
+| `db`                          | PostgreSQL 16, data in the volume `pgdata`                                                                         |
+| `redis`                       | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk                                  |
+| `graphite`                    | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data`                           |
+| `grafana`                     | dashboards, published only on `127.0.0.1:3000`                                                                     |
+| `glitchtip`, `glitchtip-db` | only with the profile `errors` (`make errors`): the error tracker and its own database; UI on `127.0.0.1:8001` |
+| `simulator`                   | only with the profile `demo` (`make demo`): imitated users that create, read, change and delete their own notes  |
 
 **Start order:** `db` healthy → `migrate` completed successfully → `app` healthy → `nginx`. If a migration fails, `app` and `nginx` do not start; the reason is in `docker compose logs migrate`. `app` does not wait for `redis` or `graphite`: the cache and the metrics are optional.
 
-**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana) and `monitoring` (grafana, so its port can be published). `backend` and `metrics` are `internal`: nothing outside can reach them. Nginx cannot reach the database, and Graphite and Grafana cannot reach the database or Redis. Only Nginx (80) and Grafana (`127.0.0.1:3000`) publish ports.
+**Networks:** `frontend` (nginx, app), `backend` (app, migrate, db, redis), `metrics` (app, graphite, grafana), `monitoring` (grafana, so its port can be published), `tracking` (app, glitchtip, glitchtip-db) and `tracker_ui` (glitchtip, for the same reason). `backend`, `metrics` and `tracking` are `internal`: nothing outside can reach them. Nginx cannot reach the database, Graphite and Grafana cannot reach the database or Redis, and the tracker cannot reach the notes database. Only Nginx (80), Grafana (`127.0.0.1:3000`) and, with the profile `errors`, the tracker (`127.0.0.1:8001`) publish ports.
 
 **Settings:** database user, password and name and `GRAFANA_ADMIN_PASSWORD` come from `.env` (Compose refuses to start without the Grafana password). Grafana stores that password when it creates its volume, so a later change of `.env` does not change it. `POSTGRES_HOST=db` is set by Compose and is not in `.env`: the same `.env` is used by `make run`, where the host is `localhost`.
 
@@ -202,7 +208,7 @@ The app keeps a pool of PostgreSQL connections instead of opening a new one for 
 
 - **Start and stop:** the pool is created closed, opened at startup and closed at shutdown (FastAPI `lifespan`). It opens `POSTGRES_POOL_MIN_SIZE` connections in the background, so the app starts even when the database is down.
 - **Under load** the pool grows up to `POSTGRES_POOL_MAX_SIZE` and never beyond it, so the app cannot take all connections of PostgreSQL (`max_connections`, 100 by default).
-- **No free connection:** a request waits at most `POSTGRES_POOL_TIMEOUT_SECONDS`, then the answer is `503` with `{"detail": "Service is busy, try again later"}` and a `WARNING` in the log. The app keeps serving the other requests.
+- **No free connection:** a request waits at most `POSTGRES_POOL_TIMEOUT_SECONDS`, then the answer is `503`. When all connections are open and in use, it is `{"detail": "Service is busy, try again later"}` (a `WARNING` in the log, a warning card in the tracker). When the pool cannot open connections, the database does not answer: `{"detail": "Service is temporarily unavailable, try again later"}` (an `ERROR` in the log, another card). The app keeps serving the other requests.
 - **Giving back:** after every request (also after an error) the open transaction is rolled back and the connection returns to the pool. Writes are committed by the unit of work, never by the pool.
 - The health check opens its own short connection and does not use the pool, so it still tells the truth when the pool is full.
 
@@ -233,6 +239,32 @@ Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md)
 
 ![Grafana dashboard Notes](docs/dashboard.png)
 
+## Error tracking
+
+Metrics say that 5xx grew; the error tracker says why. Unexpected errors go to GlitchTip (the Sentry protocol, so the normal `sentry-sdk` is used): one card per problem with a traceback, a counter, the environment, the release (the git hash) and the request id as a tag. Reported: a `500`, a busy database (a warning) and an unreachable database (a separate card). Not reported: `400`, `404`, `422` (the client's mistakes; they are in Grafana and in the log). The SDK sends in a background thread and does nothing without a DSN, so a missing or stopped tracker does not change the answers.
+
+**Never the text of a note:** no request body, no cookies, no local variables, only a white list of headers; checked by tests and by a dump of the tracker database.
+
+| Signal  | Question                                                        | Open it first when                        |
+| ------- | --------------------------------------------------------------- | ----------------------------------------- |
+| metrics | how many, how often, how slow? (Grafana, `127.0.0.1:3000`)    | someone says "it is slow" or "it is down" |
+| errors  | which bug, where in the code, since which version? (`:8001`)  | the 5xx panel grew                        |
+| logs    | what happened around one request? (`docker compose logs app`) | you have a card and want its surroundings |
+
+`make errors` starts the stack with the tracker; the first start (register, create a project, copy the DSN) is in [docs/error-tracking.md](docs/error-tracking.md).
+
+| Variable                  | Default                    | Meaning                                                              |
+| ------------------------- | -------------------------- | -------------------------------------------------------------------- |
+| `SENTRY_DSN`            | empty (SDK off)            | address of the tracker; in Compose `http://<key>@glitchtip:8000/1` |
+| `SENTRY_ENVIRONMENT`    | `local`                  | the label `environment` of every event                             |
+| `SENTRY_RELEASE`        | git hash (set by `make`) | the label `release`                                                |
+| `GLITCHTIP_DB_PASSWORD` | none, required by Compose  | password of the tracker database                                     |
+| `GLITCHTIP_SECRET_KEY`  | none, required by Compose  | secret key of GlitchTip                                              |
+
+![Issues in GlitchTip after make chaos-db](docs/error-tracker-issues.png)
+
+Concepts (SDK, DSN, grouping, release, privacy), the decisions and the limits: [docs/error-tracking.md](docs/error-tracking.md).
+
 ## Resources
 
 Memory measured with `docker stats`, idle and under `ab -n 20000 -c 20 http://localhost/api/notes` (about 670 requests per second, no failures, p99 49 ms):
@@ -250,7 +282,7 @@ Under this load `app` used 120-140 % CPU while its memory hardly changed: the pr
 
 ## Demo
 
-`make demo` starts the stack with imitated users, so the dashboard has traffic. `make chaos-redis`, `make chaos-graphite`, `make chaos-db` and `make chaos-app` break one part at a time, `make restore` brings everything back, `make load` adds heavy read load. The story, the recorded answers and two Docker traps (a manual stop is never restarted) are in [docs/demo.md](docs/demo.md).
+`make demo` starts the stack with imitated users, so the dashboard has traffic. `make chaos-redis`, `make chaos-graphite`, `make chaos-db` and `make chaos-app` break one part at a time, `make restore` brings everything back, `make load` adds heavy read load, `make errors` adds the error tracker. After `make chaos-db` the tracker shows two cards: the lost connections (`500`) and the unreachable database (`503`). The story, the recorded answers and two Docker traps (a manual stop is never restarted) are in [docs/demo.md](docs/demo.md).
 
 ## API
 
@@ -388,7 +420,8 @@ They cover:
 - the health check: `200` and `503` in the endpoint, and `True` / `False` plus a `WARNING` in the database check (the driver is replaced by a fake)
 - metrics: names and route templates, business counters only after a successful commit, cache hit / miss / fallback, a sending failure never raises
 - the notes counter: one gauge per count, a database failure only logged, the loop stops on a flag, and it is stopped before the pool is closed
-- the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503`
+- the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503` (busy or unreachable, told apart by the pool statistics)
+- error tracking: nothing starts without a DSN, a `500` and the two `503` make exactly one event each (two different cards), `400`, `404` and `422` make none, the request id is a tag, and the note text, the body, the cookies and secret headers are never in an event
 - the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
 The real database and Redis are checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside. Tests against a real Postgres and a real Redis are not written yet.
@@ -406,6 +439,7 @@ Already in place:
 - networks are split by role: Nginx cannot reach the database, and only Nginx and Grafana (local address only) publish ports
 - memory limits for every long-running service, based on a measurement
 - metrics and a dashboard kept as files in the repository
+- an error tracker (GlitchTip) with its own database and network, optional and never waited for; reports without the text of a note
 - the production dependencies do not include the test tools
 
 To be done next:
@@ -418,7 +452,8 @@ To be done next:
 - a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host
 - skip the access log line for the health route (now one line every 10 seconds)
 - backups of the `pgdata` volume; migrations only go forward
-- alerts on errors, latency and memory, and metrics of the containers (for example cAdvisor)
+- alerts on errors, latency and memory, and metrics of the containers (for example cAdvisor); an alert on a new card in the tracker
+- sampling or a rate limit of the reports (a long outage sends one event per failed request), and a script that creates the tracker project and its DSN
 - pgbouncer between the app and PostgreSQL when there are many app instances (the pool of one instance does not limit the others)
 - a password for Redis if it is ever shared with other services (now it is reachable only inside the `backend` network)
 

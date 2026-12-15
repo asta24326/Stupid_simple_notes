@@ -2,7 +2,7 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from app import main
-from app.errors import DatabaseBusyError
+from app.errors import DatabaseBusyError, DatabaseUnreachableError
 from tests.fakes import FakeConnection, FakeConnectionPool
 
 
@@ -74,4 +74,19 @@ def test_provide_notes_service_does_not_return_a_connection_it_never_got(monkeyp
     with pytest.raises(DatabaseBusyError):
         next(generator)
 
+    assert events == []
+
+
+def test_provide_notes_service_raises_database_unreachable_error_when_the_pool_cannot_open_connections(monkeypatch):
+    """The pool timed out and holds fewer connections than its maximum: it cannot open more, the database is down."""
+    events = []
+    timeout = PoolTimeout("couldn't get a connection after 2.00 sec")
+    pool = FakeConnectionPool(events, error=timeout, pool_size=2, max_size=10)
+    monkeypatch.setattr(main, "pool", pool)
+
+    generator = main.provide_notes_service()
+    with pytest.raises(DatabaseUnreachableError) as error_info:
+        next(generator)
+
+    assert error_info.value.__cause__ is timeout
     assert events == []
