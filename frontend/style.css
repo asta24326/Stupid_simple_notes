@@ -1,5 +1,7 @@
 :root {
   --bg: #faf9f5;
+  --page: #c9d3e0;
+  --card: #ffffff;
   --bg-sidebar: #f0eee6;
   --bg-toolbar: #f0eee6;
   --border: #e8e6dc;
@@ -19,7 +21,7 @@
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: var(--bg);
+  background: var(--page);
   color: var(--text);
 }
 
@@ -48,11 +50,54 @@ button {
   display: flex;
   flex: 1;
   min-height: 0;
+  gap: 24px;
+  padding: 24px;
+  /* the windows take the whole free height of the page and stand in the middle by width */
+  align-items: stretch;
+  justify-content: center;
+}
+
+/* A window: a white rounded card on the darker page, with a shadow; both share the width equally
+   and the same height (the whole free height of the page, the layout stretches them) */
+.window {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid #aab6c8;
+  border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(30, 41, 59, 0.22);
+  overflow: hidden;
+}
+
+.window-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 16px;
+  background: var(--bg-toolbar);
+  border-bottom: 1px solid var(--border);
+}
+
+.window-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.window-content {
+  flex: 1;
+  display: flex;
+  min-height: 0;
 }
 
 /* Toolbar button */
 #new-note-btn {
-  padding: 6px 14px;
+  padding: 5px 14px;
   background: var(--blue);
   color: #ffffff;
   border: none;
@@ -66,16 +111,13 @@ button {
 
 /* Page title in the middle of the toolbar */
 .site-title {
+  grid-column: 2;
   margin: 0;
   font-family: Georgia, "Times New Roman", serif;
   font-size: 18px;
   font-weight: 700;
   text-align: center;
   opacity: 0.5;
-}
-
-#new-note-btn {
-  justify-self: start;
 }
 
 /* Link to the repository, top right */
@@ -98,7 +140,8 @@ button {
 
 /* Sidebar with the notes list */
 .sidebar {
-  width: 300px;
+  width: 240px;
+  flex-shrink: 0;
   overflow-y: auto;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -142,6 +185,7 @@ button {
 /* Note view */
 .note-view {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   padding: 16px 24px;
@@ -287,4 +331,112 @@ button {
 
 #confirm-delete-btn:hover {
   filter: brightness(0.95);
+}
+
+/* Assistant window: messages on top, the question field at the bottom */
+.assistant-content {
+  flex-direction: column;
+}
+
+.chat {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+/* The history grows from the bottom to the top: the first message pushes itself down with an
+   automatic top margin (justify-content: flex-end would cut the top when the chat scrolls) */
+.chat > :first-child {
+  margin-top: auto;
+}
+
+.message {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Every new message floats up and fades in; the first one waits a moment, as if the assistant is typing */
+@keyframes message-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.message {
+  animation: message-in 0.45s ease-out both;
+}
+
+.message.intro {
+  animation-delay: 0.5s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message {
+    animation: none;
+  }
+}
+
+.message.user {
+  align-self: flex-end;
+  background: var(--selected);
+}
+
+.message.assistant {
+  align-self: flex-start;
+  background: var(--bg-sidebar);
+}
+
+.message.waiting {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.message.error {
+  align-self: flex-start;
+  color: var(--error);
+  background: transparent;
+  border: 1px solid var(--error);
+}
+
+.assistant-form {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+#question-input {
+  flex: 1;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+#ask-btn {
+  padding: 8px 16px;
+  background: var(--blue);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+#ask-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

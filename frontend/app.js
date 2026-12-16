@@ -15,6 +15,10 @@ const confirmText = document.getElementById('confirm-text');
 const confirmCancelBtn = document.getElementById('confirm-cancel-btn');
 const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
 
+const questionInput = document.getElementById('question-input');
+const askBtn = document.getElementById('ask-btn');
+const chat = document.getElementById('chat');
+
 // How many notes one request asks for (the API allows 1 to 100).
 const PAGE_SIZE = 30;
 
@@ -353,6 +357,76 @@ async function deleteNote() {
   }
 }
 
+/*
+ * updateAskButton
+ * The Ask button works only when the question has some text (the API
+ * rejects an empty question with 422).
+ */
+function updateAskButton() {
+  askBtn.disabled = questionInput.value.trim() === '';
+}
+
+/*
+ * addMessage
+ * Adds one bubble to the chat and scrolls down to it. kind is "user",
+ * "assistant" or "error" (it becomes a CSS class). textContent is used,
+ * never innerHTML, so the text of the model is not treated as HTML.
+ * Returns the bubble, so "Thinking..." can be replaced by the answer.
+ */
+function addMessage(kind, text) {
+  const bubble = document.createElement('div');
+  bubble.className = 'message ' + kind;
+  bubble.textContent = text;
+  chat.append(bubble);
+  chat.scrollTop = chat.scrollHeight;
+  return bubble;
+}
+
+/*
+ * askAssistant
+ * Talks to the API: POST /api/agent/ask with {"question": "..."} (the key
+ * "question" is the field of AskRequest in the backend) and shows the
+ * "answer" field. The question appears at once as a bubble on the right;
+ * while the model works (seconds) a "Thinking..." bubble stands in place of
+ * the answer. Errors use the same {"detail": "..."} format as the notes
+ * (503: assistant is off or overloaded, 504: no answer in time) and are
+ * shown as a red bubble. The history lives only on this page.
+ */
+async function askAssistant() {
+  const question = questionInput.value.trim();
+  if (question === '') return;
+
+  addMessage('user', question);
+  questionInput.value = '';
+  askBtn.disabled = true;
+  const waiting = addMessage('assistant waiting', 'Thinking...');
+
+  try {
+    const response = await fetch('/api/agent/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: question }),
+    });
+
+    if (!response.ok) {
+      waiting.className = 'message error';
+      waiting.textContent = await readError(response);
+      return;
+    }
+
+    const data = await response.json();
+    waiting.className = 'message assistant';
+    waiting.textContent = data.answer;
+  } catch (err) {
+    waiting.className = 'message error';
+    waiting.textContent = 'Request failed: ' + err.message;
+  } finally {
+    chat.scrollTop = chat.scrollHeight;
+    updateAskButton();
+    questionInput.focus();
+  }
+}
+
 // ---------------------------------------------------------------
 // Wiring and startup.
 // addEventListener("click", fn) means "call fn when clicked"
@@ -368,6 +442,21 @@ confirmCancelBtn.addEventListener('click', cancelDelete);
 confirmDeleteBtn.addEventListener('click', confirmDelete);
 loadMoreBtn.addEventListener('click', loadMore);
 noteText.addEventListener('input', updateSaveButton);
+questionInput.addEventListener('input', updateAskButton);
+askBtn.addEventListener('click', askAssistant);
+questionInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !askBtn.disabled) askAssistant();
+});
+
+// The first message of the assistant: what it can do for now
+addMessage(
+  'assistant intro',
+  'Hi! For now I am only a plain test request to the language model ' +
+    'nvidia/nemotron-3.5-lightning-30b-a3b (NVIDIA Nemotron 3.5 Lightning: 30 billion parameters, ' +
+    '3 billion of them work on each word, built for fast answers), and I cannot see your notes yet. ' +
+    'Search over the notes is in active development and will arrive within a couple of days. ' +
+    'You can already ask me anything else.',
+);
 
 loadNotes()
   .then(startNewNote)
