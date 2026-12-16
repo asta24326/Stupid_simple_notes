@@ -19,3 +19,4 @@ typing_extensions==4.16.0
 uvicorn==0.54.0
 redis==8.2.0
 sentry-sdk==2.78.0
+openai==3.71.0

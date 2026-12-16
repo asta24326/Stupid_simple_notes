@@ -10,3 +10,5 @@ os.environ.setdefault("POSTGRES_PASSWORD", "test_password")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
 # Tests must never send reports to a real tracker, even if .env holds a DSN
 os.environ["SENTRY_DSN"] = ""
+# Tests must never call a real model (it costs a limit and needs a network), even if .env holds a key
+os.environ["NVIDIA_API_KEY"] = ""

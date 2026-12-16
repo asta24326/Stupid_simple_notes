@@ -1,0 +1,10 @@
+from app.errors import LlmUnavailableError
+from app.llm.llm_client_interface import LlmClientInterface
+
+
+class UnconfiguredLlmClient(LlmClientInterface):
+    """Stands in for the real client when no API key is set: the app starts, the assistant says it is off."""
+
+    def ask_llm(self, question: str) -> str:
+        """Always refuse: there is no key to ask the provider with."""
+        raise LlmUnavailableError("The assistant is not configured: NVIDIA_API_KEY is empty")

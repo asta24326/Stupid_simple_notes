@@ -5,7 +5,15 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.errors import DatabaseBusyError, DatabaseUnreachableError, EmptyTextError, NoteNotFoundError, TextTooLongError
+from app.errors import (
+    DatabaseBusyError,
+    DatabaseUnreachableError,
+    EmptyTextError,
+    LlmTimeoutError,
+    LlmUnavailableError,
+    NoteNotFoundError,
+    TextTooLongError,
+)
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -61,6 +69,23 @@ def handle_database_unreachable(request: Request, error: Exception) -> JSONRespo
     return build_error_response(503, "Service is temporarily unavailable, try again later")
 
 
+def handle_llm_unavailable(request: Request, error: Exception) -> JSONResponse:
+    """The model cannot answer (provider down, wrong key, limit used up): 503, the client may retry later."""
+    # Never log the question or the answer: only our message and the type of the library error
+    logger.error("The model is unavailable: %s (cause: %r)", error, error.__cause__)
+    sentry_sdk.capture_exception(error)
+    return build_error_response(503, "The assistant is temporarily unavailable, try again later")
+
+
+def handle_llm_timeout(request: Request, error: Exception) -> JSONResponse:
+    """The model did not answer in time: 504, the client may retry later."""
+    logger.warning("The model did not answer in time: %s (cause: %r)", error, error.__cause__)
+    with sentry_sdk.new_scope() as scope:
+        scope.level = "warning"
+        sentry_sdk.capture_exception(error)
+    return build_error_response(504, "The assistant did not answer in time, try again later")
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """Tell the application which exception becomes which response."""
     app.add_exception_handler(EmptyTextError, handle_bad_text)
@@ -69,4 +94,6 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(DatabaseBusyError, handle_database_busy)
     app.add_exception_handler(DatabaseUnreachableError, handle_database_unreachable)
+    app.add_exception_handler(LlmUnavailableError, handle_llm_unavailable)
+    app.add_exception_handler(LlmTimeoutError, handle_llm_timeout)
     app.add_exception_handler(Exception, handle_unexpected_error)

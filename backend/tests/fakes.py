@@ -3,6 +3,8 @@ from datetime import datetime
 
 from app.abstract_unit_of_work import AbstractUnitOfWork
 from app.cache.cache_interface import CacheInterface
+from app.errors import LlmError
+from app.llm.llm_client_interface import LlmClientInterface
 from app.metrics.metrics_interface import MetricsInterface
 from app.models.note import Note
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
@@ -218,3 +220,20 @@ class FakePoolForCounting:
         if self._error is not None:
             raise self._error
         yield FakeCountConnection(self._count)
+
+
+class FakeLlmClient(LlmClientInterface):
+    """A model for tests: no network, a prepared answer, remembers every question."""
+
+    def __init__(self, answer: str = "fake answer", error: LlmError | None = None) -> None:
+        """Answer with the given text, or raise the given error if one is passed."""
+        self.questions: list[str] = []
+        self._answer = answer
+        self._error = error
+
+    def ask_llm(self, question: str) -> str:
+        """Remember the question, then raise the prepared error or return the prepared answer."""
+        self.questions.append(question)
+        if self._error is not None:
+            raise self._error
+        return self._answer

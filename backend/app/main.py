@@ -13,12 +13,17 @@ from app.cache.invalidation_list import InvalidationList
 from app.cache.redis_cache import RedisCache
 from app.config import Settings
 from app.errors import DatabaseBusyError, DatabaseUnreachableError
+from app.handlers.agent_handler import get_agent_service
+from app.handlers.agent_handler import router as agent_router
 from app.handlers.errors import register_error_handlers
 from app.handlers.health_check_handler import healthcheck_database
 from app.handlers.health_check_handler import router as health_router
 from app.handlers.metrics_middleware import make_metrics_middleware
 from app.handlers.middleware import request_id_middleware
 from app.handlers.notes_handler import get_notes_service, router
+from app.llm.llm_client_interface import LlmClientInterface
+from app.llm.nemotron_client import NemotronClient
+from app.llm.unconfigured_llm_client import UnconfiguredLlmClient
 from app.logging_config import configure_logging
 from app.metrics.notes_total import report_notes_total_forever
 from app.metrics.statsd_metrics import StatsdMetrics
@@ -27,6 +32,7 @@ from app.repositories.db.health import is_database_available
 from app.repositories.db.notes_repository import DbNotesRepository
 from app.repositories.db.unit_of_work import DbUnitOfWork
 from app.sentry_setup import init_sentry
+from app.services.agent_service import AgentService
 from app.services.notes_service import NotesService
 
 settings = Settings()
@@ -64,6 +70,15 @@ pool = ConnectionPool(
     timeout=settings.postgres_pool_timeout_seconds,
     open=False,
 )
+
+# One client for the whole app (like Redis): it keeps its own connections. Without a key the app
+# still starts; the assistant then answers 503 "not configured" instead of crashing at startup.
+llm_client: LlmClientInterface
+if settings.nvidia_api_key:
+    llm_client = NemotronClient(settings.nvidia_api_key, settings.llm_model, settings.llm_timeout_seconds)
+else:
+    llm_client = UnconfiguredLlmClient()
+agent_service = AgentService(llm_client, metrics)
 
 
 @asynccontextmanager
@@ -108,6 +123,11 @@ def provide_notes_service() -> Iterator[NotesService]:
         pool.putconn(connection)
 
 
+def provide_agent_service() -> AgentService:
+    """The service has no state and holds no connection, so one instance serves all requests."""
+    return agent_service
+
+
 def provide_database_healthcheck() -> bool:
     """Function to check if database is alive and healthy. If not return False."""
     return is_database_available(settings)
@@ -126,9 +146,14 @@ app.middleware("http")(make_metrics_middleware(metrics))
 # dependency_overrides - means we replace call of get_notes_service with provide_notes_service
 app.dependency_overrides[get_notes_service] = provide_notes_service
 
+# the same for the assistant: get_agent_service is replaced with provide_agent_service
+app.dependency_overrides[get_agent_service] = provide_agent_service
+
 # when handler calls healthcheck_database(), FastAPI calls provide_database_healthcheck() instead
 app.dependency_overrides[healthcheck_database] = provide_database_healthcheck
 
 app.include_router(router)
 
 app.include_router(health_router)
+
+app.include_router(agent_router)

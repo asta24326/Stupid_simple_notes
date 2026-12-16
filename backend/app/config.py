@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     sentry_environment: str = "local"
     sentry_release: str = ""
 
+    # Language model (the note assistant): an empty means "assistant off"
+    nvidia_api_key: str = ""
+    llm_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    # A request to a model takes seconds: after this time we stop waiting and answer with an error
+    llm_timeout_seconds: float = 20.0
+
     # Where to read variables from (.env one level up) and how to handle unknown keys:
     # extra="ignore" silently ignores variables not defined on Settings.
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
