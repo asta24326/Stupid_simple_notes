@@ -111,6 +111,9 @@ the database repository (a decorator), so the service does not know that a cache
 - **Does:** one transaction per business operation: `commit` on success, `rollback` if an exception leaves the `with` block. `__enter__` and `__exit__` are written once in `AbstractUnitOfWork`; `commit` and `rollback` are implemented by the database unit of work and by the cache wrapper.
 - **Must not:** know the business meaning of the operation.
 
+### Assistant (LLM client)
+`POST /api/agent/ask` goes through `AgentService` to `LlmClientInterface`; `NemotronClient` calls the NVIDIA API and turns every library error into `LlmTimeoutError` or `LlmUnavailableError`. Unlike cache and metrics the client **raises**: without an answer there is nothing to return. Without a key `main.py` plugs in `UnconfiguredLlmClient`, so the app starts and the route answers `503`. Details: [agent.md](agent.md).
+
 ### Domain
 - **Does:** entities (`Note`) and domain errors (`NoteNotFoundError`, ...): the shared language of all layers.
 - **Must not:** import FastAPI or psycopg.
@@ -285,6 +288,8 @@ Extra connections are closed by the pool only after they stay idle for `max_idle
 | What is counted as a request, under which name | Metrics middleware |
 | When a note counts as created, updated or deleted | Service (after the commit) |
 | A metrics failure must not break a request | `StatsdMetrics` |
+| Which provider answers questions, library errors become our errors | `NemotronClient` behind `LlmClientInterface` |
+| A model failure is `503`, a slow model is `504`, the question never goes to the log | Error mapping (`handle_llm_unavailable`, `handle_llm_timeout`) |
 | What is visible from outside | Compose `ports` (nginx; Grafana on the local address) |
 
 ## Error flow
@@ -321,6 +326,7 @@ Each level speaks its own language: SQL results, domain errors, HTTP statuses.
 | `503` for a busy pool | `TestClient` with a service provider that raises `DatabaseBusyError` |
 | Cached repository, invalidation list, cache unit of work | unit tests on `FakeNotesRepository` and `FakeRedisCache`; call counters show that the database was not asked |
 | Service with the cache layers | component test: the chain assembled as in `main.py`, only service methods called |
+| Assistant service, model client, `/api/agent/ask` | `FakeLlmClient`; the client on a fake library object; `TestClient` for statuses; no network |
 | Metrics | a `FakeMetrics` that remembers calls; `StatsdMetrics` against a real local UDP socket |
 | DB repository (SQL) | not covered yet (follow-up: tests against a real database) |
 

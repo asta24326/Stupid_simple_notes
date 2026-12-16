@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (198 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (222 in total).
 
 ## Levels
 
@@ -28,6 +28,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | `FakeUnitOfWork` | `tests/fakes.py` | records `commits` and `rollbacks`, so tests can see how a block ended; can be told to fail on `commit` |
 | `FakeRedisCache` | `tests/fakes.py` | in-memory `CacheInterface` (a dict, no expiration time) that replaces `RedisCache` in the tests of the other cache classes |
 | `FakeCountConnection`, `FakePoolForCounting` | `tests/fakes.py` | a connection that answers every query with one fixed number, and a pool for the notes counter that lends it (or fails like a busy database) and writes `open`, `connection`, `close` into one list |
+| `FakeLlmClient` | `tests/fakes.py` | a model client that remembers the questions and returns a prepared answer or raises a prepared `LlmError`; no network, no tokens |
+| `FakeCompletions` | `tests/unit/test_nemotron_client.py` | stands in for `client.chat.completions` of the `openai` library: remembers the call, answers or raises as told |
 | `FakeMetrics` | `tests/fakes.py` | remembers every counter, timer and gauge instead of sending it |
 | `BrokenRedisClient`, `EmptyRedisClient` | `tests/unit/test_redis_cache_metrics.py` | a client whose every command fails, and a working one without keys |
 | `FakeRedisClient` | `tests/unit/test_redis_cache.py` | stands in for the `redis.Redis` client: keeps strings in a dict, can fail every call with a `RedisError`, counts `delete` calls. It lives in the one file that uses it |
@@ -58,6 +60,9 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 6 |
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 | StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
+| Assistant service (`AgentService`) | unit | `unit/test_agent_service.py` | 5 |
+| Model client (`NemotronClient`) | unit | `unit/test_nemotron_client.py` | 6 |
+| Assistant HTTP API and error mapping | component | `component/test_agent_handler.py` | 13 |
 | Metrics middleware | component | `component/test_metrics_middleware.py` | 6 |
 | Note counters | unit | `unit/test_notes_service_metrics.py` | 9 |
 | Cache hit and miss counters | unit | `unit/test_cached_notes_repository_metrics.py` | 4 |

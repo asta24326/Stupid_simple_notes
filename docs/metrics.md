@@ -35,6 +35,8 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 | `notes.created`, `notes.updated`, `notes.deleted` | counter | `NotesService`, only after a successful commit |
 | `cache.hit`, `cache.miss` | counter | `CachedNotesRepository` |
 | `cache.fallback` | counter | `RedisCache`, on every failed Redis command |
+| `agent.questions`, `agent.errors` | counter | `AgentService`: answered and failed questions of the assistant |
+| `agent.duration` | timer | `AgentService`, time of a successful call to the model |
 | `notes.total` | gauge | notes counter (see below), at startup and then every `NOTES_COUNT_INTERVAL_SECONDS` |
 
 `{route}` is the **route template**, not the real path: `/api/notes/{note_id}` becomes `api.notes.note_id`. So the number of metrics does not grow with the number of notes. Every unknown path becomes `unknown`, and a method outside GET, POST, PUT, DELETE becomes `OTHER`, so a client cannot create new metrics.
@@ -78,6 +80,8 @@ Between two counts the number can be up to an hour old; after a restart of Graph
 | Notes per minute | created, updated, deleted |
 | Cache hit ratio | `hit / (hit + miss)` |
 | Cache fallbacks per minute | failed Redis commands; normally zero |
+| Assistant questions per minute | answered and failed questions to the model |
+| Assistant answer time | p50 and p95 of the model call |
 | Notes in total | the gauge `notes.total` |
 
 Health checks are sent as metrics too, but the panels leave them out: Docker calls the route every 10 seconds.

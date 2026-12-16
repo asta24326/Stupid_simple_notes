@@ -63,6 +63,7 @@ backend/
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
 - Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
+- A notes assistant: `POST /api/agent/ask` sends a question to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: list with "Load more", create, edit, delete
 
 ![Notes App in the browser](docs/frontend.png)
@@ -339,6 +340,10 @@ curl -i http://localhost/api/health
 
 The check runs only when someone calls it. In the Docker stack the container healthcheck calls it every 10 seconds, so a stopped database shows up in the log and as `unhealthy` within one interval.
 
+### `POST /api/agent/ask`
+
+Body: `{"question": "..."}` (1 to 500 characters, spaces around are cut). Answer `200`: `{"answer": "..."}`. A bad question is `422`, a model that cannot answer is `503`, no answer in 20 s is `504`. Without `NVIDIA_API_KEY` the app starts and this route answers `503`. Details: [docs/agent.md](docs/agent.md).
+
 ### Errors
 
 Every error has the same format:
@@ -353,7 +358,7 @@ Every error has the same format:
 | `404 Not Found`             | no note with this id                                                                                                                                                                                                                                  |
 | `422 Unprocessable Entity`  | wrong type (for example a number instead of a string) or `limit`/`offset` out of range; FastAPI checks this before our code runs. The response is always `{"detail": "Invalid request data"}`; which field was wrong is only written to the log |
 | `500 Internal Server Error` | unexpected error; the response has no details, they are only written to the log                                                                                                                                                                       |
-| `503 Service Unavailable`   | `GET /api/health`: the database does not answer; any other route: no free database connection in time (`{"detail": "Service is busy, try again later"}`)                                                                                          |
+| `503 Service Unavailable`   | `GET /api/health`: the database does not answer; `POST /api/agent/ask`: the model cannot answer or no key is set; any other route: no free database connection in time (`{"detail": "Service is busy, try again later"}`)                                                                                          |
 
 ## Logging
 

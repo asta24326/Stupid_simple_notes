@@ -1,0 +1,91 @@
+# Notes assistant (LLM agent)
+
+A question field in the browser and `POST /api/agent/ask`: the app sends the question to a language model (LLM, a program that writes text) and returns the answer. This is **v0**: one call, no tools. v1 (the model reads the notes through tools, in a loop with limits) is planned.
+
+```
+browser ──▶ Nginx ──▶ handler ──▶ AgentService ──▶ LlmClientInterface ──▶ NemotronClient ──HTTPS──▶ NVIDIA API
+                        │              │                                        │
+                   422 for a bad   metrics, log                       library errors become
+                   question        (no text)                          our own LlmError
+```
+
+## What an agent is (and what v0 is not yet)
+
+An agent is a model plus tools plus a loop: the model answers either with text or with "call this tool"; our code runs the tool (the model never touches the database itself) and gives the result back, until the model answers with text. The loop lives inside **one HTTP request** and ends with the answer. v0 has the model only: no tools, no loop, so it does not see the notes.
+
+## Layers
+
+| Layer | File | Job |
+|---|---|---|
+| Handler | `handlers/agent_handler.py` | `POST /api/agent/ask`: validate the question, call the service, return `{"answer": ...}` |
+| Schemas | `handlers/schemas.py` | `AskRequest` (strip spaces, 1 to 500 characters), `AnswerOut` |
+| Service | `services/agent_service.py` | measure the call, count it, log the time; no HTTP knowledge |
+| Contract | `llm/llm_client_interface.py` | `ask_llm(question) -> str`; unlike cache and metrics it **raises**, because without an answer there is nothing to return |
+| Client | `llm/nemotron_client.py` | talks to the provider; turns every library error into `LlmTimeoutError` or `LlmUnavailableError` |
+| Stand-in | `llm/unconfigured_llm_client.py` | used when `NVIDIA_API_KEY` is empty: the app starts, the assistant answers `503` |
+| Errors | `errors.py`, `handlers/errors.py` | `LlmUnavailableError` → `503`, `LlmTimeoutError` → `504` |
+
+Swapping the provider is a new class behind `LlmClientInterface` and a line in `main.py`; the service, the handler and the tests do not change. The first version used Gemini; it answered `503` ("high demand") on two of three test calls and was slower, so it was replaced.
+
+## Provider
+
+NVIDIA API Catalog, an OpenAI-compatible endpoint (`https://integrate.api.nvidia.com/v1`), model `nvidia/nemotron-3.5-lightning-30b-a3b` (30 billion parameters, 3 billion active per token, built for speed). The free endpoint is a **trial** (NVIDIA API Trial Terms): its limits are not published and are shown in the account.
+
+| Decision | Why |
+|---|---|
+| thinking is off (`enable_thinking: False`) | measured: 1.4 s instead of 5 s for the same question, and no tokens spent on hidden reasoning |
+| `max_tokens=1024` | an answer about notes is short; the model must not write endlessly |
+| `max_retries=0` | the library repeats a failed call twice by default; with a 20 s timeout one question could hold a thread for 60 s. Retries are our decision |
+| timeout 20 s (`LLM_TIMEOUT_SECONDS`), Nginx waits 30 s | our `504` must come before Nginx gives up |
+| the client is created once in `main.py` | it keeps its own connections; `AgentService` has no state, so one instance serves all requests |
+| the question is limited to 500 characters | a model costs tokens, and a request holds a thread while it waits |
+
+**Privacy.** The trial endpoint may use what is sent to it. Use demo notes only. The question and the answer are never written to the log, to metrics or to the error tracker (a test checks the log); only the length of the time, the status and the type of the library error are.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NVIDIA_API_KEY` | empty (assistant off, `503`) | key from build.nvidia.com; keep it only in `.env` |
+| `LLM_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` | model name; the prefix `nvidia/` is part of it (without it: `404`) |
+| `LLM_TIMEOUT_SECONDS` | `20` | how long to wait for the model before `504` |
+
+## Answers
+
+| Status | When |
+|---|---|
+| `200` | `{"answer": "..."}` |
+| `422` | no `question`, empty, only spaces, longer than 500, not a string (`{"detail": "Invalid request data"}`); the model is not asked |
+| `503` | the provider cannot answer (down, wrong key, limit used up) or no key is set; logged as `ERROR`, goes to the error tracker |
+| `504` | no answer in 20 s; logged as `WARNING`, goes to the tracker with level warning |
+
+## Metrics
+
+| Name | Type | Meaning |
+|---|---|---|
+| `agent.questions` | counter | answered questions |
+| `agent.errors` | counter | failed questions (`LlmError`) |
+| `agent.duration` | timer | time of a successful call in ms |
+
+Two panels on the Grafana dashboard: questions per minute (answered and failed) and the answer time (p50, p95).
+
+## Try it
+
+```bash
+# NVIDIA_API_KEY in .env, then:
+docker compose up -d --build app nginx
+curl -s -X POST localhost/api/agent/ask -H 'Content-Type: application/json' \
+  -d '{"question": "What is Docker in one sentence?"}'
+```
+
+## Tests (no network, no tokens)
+
+| File | What |
+|---|---|
+| `unit/test_agent_service.py` | answer and question pass through; metrics of a good answer and of an error; the error is raised again unchanged; no text in the log |
+| `unit/test_nemotron_client.py` | the library client is replaced by a fake: the request (model, message, thinking off), timeout → `LlmTimeoutError`, other errors → `LlmUnavailableError`, an answer without text is a failure |
+| `component/test_agent_handler.py` | statuses `200`, `422`, `503`, `504`, strip of spaces, the limit, log levels, and the real `main.app` without a key |
+
+## Next (v1)
+
+Read-only tools (list, get, search notes), a loop with limits (steps, time, size of a tool result), a tool result that is never trusted as instructions, and a decision about keeping the dialog state between requests.
