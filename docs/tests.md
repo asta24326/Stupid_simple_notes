@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (228 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (251 in total).
 
 ## Levels
 
@@ -64,6 +64,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Direction of imports between the layers | unit | `unit/test_layers.py` | 6 |
 | Model client (`NemotronClient`) | unit | `unit/test_nemotron_client.py` | 6 |
 | Assistant HTTP API and error mapping | component | `component/test_agent_handler.py` | 13 |
+| Errors on purpose for the demo (`/api/demo/fail`) | component | `component/test_demo_handler.py` | 10 |
+| The rules and the routes of the demo service (`scripts/demo_runner.py`) | unit | `unit/test_demo_runner.py` | 13 |
 | Metrics middleware | component | `component/test_metrics_middleware.py` | 6 |
 | Note counters | unit | `unit/test_notes_service_metrics.py` | 9 |
 | Cache hit and miss counters | unit | `unit/test_cached_notes_repository_metrics.py` | 4 |

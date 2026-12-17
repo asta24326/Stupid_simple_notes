@@ -59,6 +59,13 @@ services:
     image: grafana/grafana:11.4.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      # Open for viewing (the link "Dashboard" of the page opens without a login): an anonymous visitor is a
+      # Viewer, he sees the dashboard and changes nothing; nobody can sign up; Explore (free queries) is off.
+      # The admin (the user "admin" and the password above) still logs in at /login and can edit.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_EXPLORE_ENABLED: "false"
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
@@ -126,6 +133,10 @@ services:
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      # the route POST /api/demo/fail (errors on purpose for the demo). On, because Nginx never passes it to a
+      # visitor and the app publishes no port: only the demo script inside the Compose network can call it.
+      # (Without this variable the code keeps the route off.)
+      DEMO_ENDPOINTS_ENABLED: ${DEMO_ENDPOINTS_ENABLED:-true}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -170,6 +181,36 @@ services:
       - frontend
     restart: unless-stopped
     # hard memory ceiling: above it the container is killed
+    mem_limit: 64m
+
+  # ----- The demo for reviewers: the service behind the button "Start demo" (laptop and server)
+  # It can only start scripts/simulate_users.py with small fixed numbers; no access to Docker.
+  # The page asks it for the status; where it is missing, the page hides the button.
+  demo-runner:
+    image: python:3.14-slim
+    command: ["python", "-u", "/scripts/demo_runner.py"]
+    environment:
+      DEMO_DURATION_SECONDS: ${DEMO_DURATION_SECONDS:-120}
+      DEMO_COOLDOWN_SECONDS: ${DEMO_COOLDOWN_SECONDS:-300}
+      DEMO_DAILY_LIMIT: ${DEMO_DAILY_LIMIT:-24}
+      DEMO_USERS: ${DEMO_USERS:-3}
+      DEMO_FAILURES: ${DEMO_FAILURES:-4}
+      # the link "Dashboard": on a laptop Grafana is on port 3000 (log in as admin); the production file
+      # changes it to /grafana/..., where Grafana is open for viewing
+      DEMO_DASHBOARD_URL: ${DEMO_DASHBOARD_URL:-http://localhost:3000/d/fg6nhq3xdp0jkc/notes?orgId=1&from=now-15m&to=now&refresh=10s}
+    volumes:
+      - ./scripts:/scripts:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - frontend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/demo/status')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
     mem_limit: 64m
 
   # ----- Demo traffic (only with: docker compose --profile demo up -d)

@@ -10,11 +10,14 @@ Usage:
     python3 scripts/simulate_users.py --users 10 --minutes 5
     python3 scripts/simulate_users.py --url http://localhost:8000
     python3 scripts/simulate_users.py --seed 12            # create 12 notes and keep them (demo data)
+    python3 scripts/simulate_users.py --minutes 2 --failures 4 --fail-url http://app:8000
+                                                           # also make the app fail on purpose 4 times (the demo)
 """
 
 import argparse
 import json
 import random
+import signal
 import threading
 import time
 import urllib.error
@@ -35,6 +38,9 @@ ACTIONS = [
     ("delete", 10),
 ]
 READ_ACTIONS = {"list", "get", "missing"}
+
+# The errors the app can raise on purpose (POST /api/demo/fail, only when the demo is switched on)
+FAILURE_KINDS = ["unexpected", "database_busy", "database_unreachable", "model_timeout", "model_unavailable"]
 
 MAX_OWN_NOTES = 15
 REQUEST_TIMEOUT_SECONDS = 5
@@ -151,6 +157,28 @@ def seed_notes(base_url: str, count: int) -> None:
     print_summary(statuses)
 
 
+class FailureInjector(threading.Thread):
+    """Asks the app to fail on purpose a few times during the run, at random moments of its middle part.
+    The kinds go round, so every kind of error appears before one is repeated."""
+
+    def __init__(self, base_url: str, count: int, seconds: float, stop: threading.Event, statuses: Counter) -> None:
+        super().__init__(daemon=True)
+        self._base_url = base_url
+        self._count = count
+        self._seconds = seconds
+        self._stop_flag = stop
+        self._statuses = statuses
+
+    def run(self) -> None:
+        moments = sorted(random.uniform(0.2, 0.85) * self._seconds for _ in range(self._count))
+        kinds = random.sample(FAILURE_KINDS, len(FAILURE_KINDS)) * (self._count // len(FAILURE_KINDS) + 1)
+        started_at = time.monotonic()
+        for moment, kind in zip(moments, kinds, strict=False):
+            if self._stop_flag.wait(max(0.0, moment - (time.monotonic() - started_at))):
+                return
+            send_request(self._base_url, self._statuses, "POST", "/api/demo/fail", {"kind": kind})
+
+
 def print_summary(statuses: Counter) -> None:
     """Print how many answers of each kind came back."""
     print("answers:", ", ".join(f"{key} x{count}" for key, count in sorted(statuses.items())))
@@ -162,6 +190,12 @@ def main() -> None:
     parser.add_argument("--users", type=int, default=7, help="how many users (default: 7)")
     parser.add_argument("--minutes", type=float, default=0, help="stop after this time (default: until Ctrl+C)")
     parser.add_argument("--seed", type=int, default=0, help="only create this many notes and keep them, then exit")
+    parser.add_argument(
+        "--failures", type=int, default=0, help="make the app fail on purpose this many times (default: 0)"
+    )
+    parser.add_argument(
+        "--fail-url", default="", help="address of the app for the failures (default: the same as --url)"
+    )
     arguments = parser.parse_args()
 
     if arguments.seed:
@@ -169,18 +203,26 @@ def main() -> None:
         return
 
     stop = threading.Event()
+    # "docker stop" and the service of the demo send SIGTERM: stop like on Ctrl+C, so the users delete their notes
+    signal.signal(signal.SIGTERM, lambda signal_number, frame: stop.set())
     statuses: Counter = Counter()
     users = [Npc(number, arguments.url, stop, statuses) for number in range(1, arguments.users + 1)]
     for user in users:
         user.start()
     print(f"{arguments.users} users are working on {arguments.url}. Ctrl+C to stop.")
+    if arguments.failures:
+        window = arguments.minutes * 60 if arguments.minutes else 120
+        FailureInjector(arguments.fail_url or arguments.url, arguments.failures, window, stop, statuses).start()
 
     started_at = time.monotonic()
+    deadline = started_at + arguments.minutes * 60 if arguments.minutes else None
     try:
         while not stop.is_set():
-            time.sleep(10)
+            # sleep up to 10 seconds, but wake up at the deadline: the run must not last longer than asked
+            pause = 10 if deadline is None else max(0.1, min(10, deadline - time.monotonic()))
+            stop.wait(pause)
             print_summary(statuses)
-            if arguments.minutes and time.monotonic() - started_at >= arguments.minutes * 60:
+            if deadline is not None and time.monotonic() >= deadline:
                 break
     except KeyboardInterrupt:
         print("\nstopping, deleting the notes of the users...")

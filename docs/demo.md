@@ -55,7 +55,7 @@ A `404` or a `422` makes no card: they are the client's mistakes (they show on t
 
 ## The notes of the bots
 
-70% of what the bots do is reading (the list, a note, and sometimes a note that does not exist, for the `404` on the error panel) and 30% is writing (create, change, delete, in equal parts), like in a real notes app. The bots create notes that look like real ones (a title and a paragraph or a list, see `scripts/demo_notes.py`) and sometimes add a line about the progress. `python3 scripts/simulate_users.py --seed 12` creates 12 notes and keeps them: the data of a fresh server (the note about a trip in 2025 is always there). Without `--seed` the users delete their notes when they stop.
+70% of what the bots do is reading (the list, a note, and sometimes a note that does not exist, for the `404` on the error panel) and 30% is writing (create, change, delete, in equal parts), like in a real notes app. The bots create notes that look like real ones (a title and a paragraph or a list, see `scripts/demo_notes.py`) and sometimes add a line about the progress. `python3 scripts/simulate_users.py --minutes 2 --failures 4 --fail-url http://app:8000` also makes the app fail on purpose 4 times (needs `DEMO_ENDPOINTS_ENABLED=true`): this is what the button **Start demo** runs, on a laptop as well as on the server (see [deploy.md](deploy.md)). `python3 scripts/simulate_users.py --seed 12` creates 12 notes and keeps them: the data of a fresh server (the note about a trip in 2025 is always there). Without `--seed` the users delete their notes when they stop.
 
 ## Useful commands during the demo
 

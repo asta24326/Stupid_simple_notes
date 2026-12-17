@@ -84,8 +84,9 @@ backend/
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command, locally or on one AWS server ([docs/deploy.md](docs/deploy.md))
-- 228 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
+- 251 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
 - A notes assistant: `POST /api/agent/ask` sends a question to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
+- A demo for reviewers (laptop and server): the button **Start demo** runs a few imitated users for two minutes (limited: one run at a time, a pause, a limit per day), the link **Dashboard** opens Grafana (on the server for viewing only), and a few errors are raised on purpose through our real error handlers; see [docs/deploy.md](docs/deploy.md)
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
 
 ![The browser interface: the notes window and the assistant chat](docs/UI_design.png)

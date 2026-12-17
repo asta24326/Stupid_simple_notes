@@ -29,7 +29,7 @@ the database repository (a decorator), so the service does not know that a cache
 ## Layers
 
 ### Handler (transport layer)
-- **Files:** `backend/app/handlers/notes_handler.py`, `agent_handler.py`, `health_check_handler.py`, `mappers.py`
+- **Files:** `backend/app/handlers/notes_handler.py`, `agent_handler.py`, `health_check_handler.py`, `mappers.py`; `demo_handler.py` (the route of errors on purpose for the demo, registered only when `DEMO_ENDPOINTS_ENABLED` is true, see [deploy.md](deploy.md))
 - **Does:** receives the HTTP request, gets already validated data, builds the request object of the service (`CreateNoteCommand(text=body.text)`), calls the service, turns the result into an API schema (`note_to_out`) and returns status code and body.
 - **Must not:** contain business rules, SQL, or decide transaction boundaries.
 - **Rule of thumb:** a route function is a few lines: call the service, return the result.

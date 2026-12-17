@@ -9,8 +9,26 @@ services:
     # !reset [] = remove the ports of the main file: from outside only Caddy can reach Nginx
     ports: !reset []
     volumes:
-      # merged with the volumes of the main file: the trusted header with the address of the visitor
+      # merged with the volumes of the main file: the trusted header with the address of the visitor, and
+      # the path /grafana/ (Grafana for viewing)
       - ./nginx/real_ip.conf:/etc/nginx/conf.d/real_ip.conf:ro
+      - ./nginx/grafana_location.conf:/etc/nginx/extra/grafana.conf:ro
+    networks:
+      # frontend (from the main file) and monitoring: from there Nginx reaches Grafana
+      - frontend
+      - monitoring
+
+  demo-runner:
+    environment:
+      # on the server the dashboard is the Grafana of the path /grafana/ (open for viewing)
+      DEMO_DASHBOARD_URL: /grafana/d/fg6nhq3xdp0jkc/notes?orgId=1&from=now-15m&to=now&refresh=10s
+
+  grafana:
+    environment:
+      # Grafana for the reviewers lives under the path /grafana/ (Nginx passes it, see nginx/grafana_location.conf).
+      # Viewing without a login (an anonymous Viewer) is already set in the main file.
+      GF_SERVER_ROOT_URL: https://${DOMAIN:?set DOMAIN in .env}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
 
   caddy:
     image: caddy:2.11.9

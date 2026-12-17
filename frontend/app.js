@@ -17,6 +17,11 @@ const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
 const questionInput = document.getElementById('question-input');
 const askBtn = document.getElementById('ask-btn');
 const chat = document.getElementById('chat');
+const demoControls = document.getElementById('demo-controls');
+const demoBtn = document.getElementById('demo-btn');
+const demoBtnText = document.getElementById('demo-btn-text');
+const dashboardLink = document.getElementById('dashboard-link');
+const demoIconPath = document.getElementById('demo-icon-path');
 
 // How many notes one request asks for (the API allows 1 to 100).
 const PAGE_SIZE = 30;
@@ -466,6 +471,162 @@ async function askAssistant() {
   }
 }
 
+/*
+ * formatTime
+ * 125 seconds become "2:05": the countdown on the demo button.
+ */
+function formatTime(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = String(seconds % 60).padStart(2, '0');
+  return minutes + ':' + rest;
+}
+
+/*
+ * renderDemo
+ * Draws the demo button from the status of the service of the demo:
+ * idle - the button works; running - a countdown; cooldown - a pause before the next demo;
+ * limit - the limit of demos for the day is reached.
+ */
+const PLAY_ICON = 'M3 1.5v9l7.5-4.5z';
+const PAUSE_ICON = 'M2.5 1.5h2.5v9H2.5zM7 1.5h2.5v9H7z';
+let demoState = 'idle';
+let demoDeadline = 0; // the moment (ms, by the clock of the page) when the running demo or the pause ends
+let demoTick = null;
+let demoPolling = false;
+
+/*
+ * demoSecondsLeft
+ * Seconds up to the end of the running demo or of the pause, counted from the clock of the page.
+ */
+function demoSecondsLeft() {
+  return Math.max(0, Math.ceil((demoDeadline - Date.now()) / 1000));
+}
+
+/*
+ * drawDemoButton
+ * Writes the text and the icon of the button for the current state. Play: a demo can run or runs;
+ * pause: wait (the pause after a demo, the limit of the day).
+ */
+function drawDemoButton() {
+  if (demoState === 'running') {
+    demoBtnText.textContent = 'Demo running ' + formatTime(demoSecondsLeft());
+    demoIconPath.setAttribute('d', PLAY_ICON);
+  } else if (demoState === 'cooldown') {
+    demoBtnText.textContent = 'Next demo in ' + formatTime(demoSecondsLeft());
+    demoIconPath.setAttribute('d', PAUSE_ICON);
+  } else if (demoState === 'limit') {
+    demoBtnText.textContent = 'Daily limit reached';
+    demoIconPath.setAttribute('d', PAUSE_ICON);
+  } else {
+    demoBtnText.textContent = 'Start demo';
+    demoIconPath.setAttribute('d', PLAY_ICON);
+  }
+}
+
+/*
+ * onDemoTick
+ * Every second: redraw the countdown from the clock of the page (the service is asked only every 2 seconds, so
+ * the numbers would change in steps of two). At zero ask the service at once: the state has changed.
+ */
+function onDemoTick() {
+  drawDemoButton();
+  if (demoSecondsLeft() === 0 && !demoPolling) {
+    pollDemo();
+  }
+}
+
+function renderDemo(status) {
+  demoControls.hidden = false;
+
+  // the address of the dashboard comes from the service: Grafana is at another address on a laptop and on the server
+  if (status.dashboard_url) {
+    dashboardLink.href = status.dashboard_url;
+    dashboardLink.hidden = false;
+  } else {
+    dashboardLink.hidden = true;
+  }
+
+  demoBtn.disabled = status.state !== 'idle';
+
+  // The service tells whole seconds. The end of the countdown is moved to its word only when the state has
+  // changed or the two clocks differ by more than a second and a half; otherwise the numbers on the screen
+  // would jump by a second at every answer of the service.
+  const serviceDeadline = Date.now() + status.seconds_left * 1000;
+  if (status.state !== demoState || Math.abs(serviceDeadline - demoDeadline) > 1500) {
+    demoDeadline = serviceDeadline;
+  }
+  demoState = status.state;
+  drawDemoButton();
+
+  // a countdown ticks once per second while it makes sense; idle and limit have nothing to count
+  const counting = status.state === 'running' || status.state === 'cooldown';
+  if (counting && demoTick === null) {
+    demoTick = setInterval(onDemoTick, 1000);
+  } else if (!counting && demoTick !== null) {
+    clearInterval(demoTick);
+    demoTick = null;
+  }
+}
+
+/*
+ * pollDemo
+ * Asks the service of the demo for its status and draws the button; then asks again: every 2 seconds while
+ * a demo runs or waits (a countdown), every 10 seconds otherwise (somebody else may have started one).
+ * While a demo runs, the list of notes is reloaded too, so the notes of the imitated users appear and
+ * disappear on the screen. Where the service does not exist (a laptop), the controls stay hidden and
+ * the polling stops.
+ */
+let demoTimer = null;
+async function pollDemo() {
+  clearTimeout(demoTimer);
+  demoPolling = true;
+  let status = null;
+  try {
+    const response = await fetch('/api/demo/status');
+    if (response.ok) {
+      status = await response.json();
+    }
+  } catch {
+    status = null;
+  }
+
+  demoPolling = false;
+  if (status === null) {
+    demoControls.hidden = true;
+    clearInterval(demoTick);
+    demoTick = null;
+    return;
+  }
+
+  renderDemo(status);
+  if (status.state === 'running') {
+    loadNotes().catch(() => {});
+  }
+  demoTimer = setTimeout(pollDemo, status.state === 'idle' ? 10000 : 2000);
+}
+
+/*
+ * startDemo
+ * The "Start demo" button: POST /api/demo/start. The service answers 202 when the demo has started; 409, 429
+ * when it cannot start now (a demo runs, a pause, the limit of the day, or too many clicks); the text of the
+ * answer is shown under the note field. Then the status is read again either way.
+ */
+async function startDemo() {
+  clearError();
+  demoBtn.disabled = true;
+
+  try {
+    const response = await fetch('/api/demo/start', { method: 'POST' });
+    if (!response.ok) {
+      showError(await readError(response));
+    }
+  } catch (err) {
+    showError('Request failed: ' + err.message);
+  } finally {
+    pollDemo();
+  }
+}
+
 // ---------------------------------------------------------------
 // Wiring and startup.
 // addEventListener("click", fn) means "call fn when clicked"
@@ -479,6 +640,7 @@ saveBtn.addEventListener('click', saveNote);
 confirmCancelBtn.addEventListener('click', cancelDelete);
 confirmDeleteBtn.addEventListener('click', confirmDelete);
 loadMoreBtn.addEventListener('click', loadMore);
+demoBtn.addEventListener('click', startDemo);
 noteText.addEventListener('input', updateSaveButton);
 questionInput.addEventListener('input', updateAskButton);
 askBtn.addEventListener('click', askAssistant);
@@ -496,6 +658,8 @@ addMessage(
     'Search over the notes is in active development and will arrive within a couple of days.\n\n' +
     'But you can already ask me anything else.',
 );
+
+pollDemo();
 
 loadNotes()
   .then(openFirstNote)

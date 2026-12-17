@@ -658,7 +658,7 @@
           },
           "refCount": 0,
           "refId": "B",
-          "target": "alias(transformNull(summarize(sumSeries(stats_counts.http.*.api.notes.status.5xx, stats_counts.http.*.api.notes.*.status.5xx), '1min', 'sum', false), 0), '5xx')",
+          "target": "alias(transformNull(summarize(sumSeries(stats_counts.http.*.api.notes.status.5xx, stats_counts.http.*.api.notes.*.status.5xx, stats_counts.http.*.api.demo.fail.status.5xx), '1min', 'sum', false), 0), '5xx')",
           "textEditor": true
         }
       ],
@@ -998,5 +998,6 @@
   "title": "Notes",
   "uid": "fg6nhq3xdp0jkc",
   "version": 16,
-  "weekStart": ""
+  "weekStart": "",
+  "refresh": "10s"
 }

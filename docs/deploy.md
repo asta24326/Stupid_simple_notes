@@ -237,6 +237,32 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile demo r
 
 Do not start the simulator with `up -d` and leave it: it sends about 4 requests per second with 7 users, every request writes log lines (the logs of Docker are not rotated yet) and every created note stays in the database (a delete only marks it), so the disk and the notes of the reviewers would be mixed with the bots after some days.
 
+## The demo for reviewers: a button, the dashboard, errors on purpose
+
+The link goes by e-mail and nobody knows when it will be opened, so the reviewer starts the activity himself. The page has two things in its top bar: the button **Start demo** and the link **Dashboard** (Grafana). They work on a laptop (`docker compose up`) and on the server alike; the page asks the service of the demo for its status and hides both if the service does not answer.
+
+What a visitor sees: he presses **Start demo**, for 2 minutes 3 imitated users work on the site (the list of notes fills with notes and empties again, with a countdown on the button), the dashboard in the other tab shows the requests per minute, the answer times, the cache and the notes, and a few errors on purpose: the panel "Errors per minute" gets spikes. When the run is over the users delete their notes.
+
+| Part | What it is |
+|---|---|
+| `demo-runner` (`scripts/demo_runner.py`, in `docker-compose.yml`) | a small service (the standard library, 64 MB): `POST /api/demo/start` starts `simulate_users.py` with fixed numbers, `GET /api/demo/status` tells the state for the countdown and the address of the dashboard. It has no access to Docker and takes nothing from the visitor |
+| the errors on purpose | `POST /api/demo/fail` in the app (`DEMO_ENDPOINTS_ENABLED`, on in `docker-compose.yml`, off in the code when the variable is missing): raises one of **our real errors** (unexpected 500, database busy 503, database unreachable 503, model timeout 504, model unavailable 503) and so goes through the same handlers, log, metrics and tracker report as a real failure. The script calls it directly on the app inside the network; the app publishes no port, and Nginx answers `404` to a visitor who asks for it |
+| the link "Dashboard" | the address comes from the service (`DEMO_DASHBOARD_URL`): on a laptop `http://localhost:3000/d/...`, on the server `/grafana/d/...` (set by `docker-compose.prod.yml`); both open without a login |
+| Grafana for viewing | an anonymous visitor is a **Viewer** (set in `docker-compose.yml`): sees the dashboard, cannot change it, cannot reach the admin API, Explore is off, nobody can sign up; the admin logs in at `/login` with the password from `.env`. On the server Grafana is reached through Nginx at `/grafana/` (`nginx/grafana_location.conf`); on a laptop its port 3000 is open only to the laptop itself (`127.0.0.1`) |
+
+How a visitor is kept from doing harm:
+
+| Risk | Protection |
+|---|---|
+| a big or endless load | one run at a time, 2 minutes, 3 users, a pause of 5 minutes after a run, at most 24 runs per day (so at most 48 minutes of activity per day) |
+| clicks in a loop | Nginx: 3 starts per minute per visitor (`demo_start`), 30 status requests per minute (`demo_status`) |
+| errors on purpose from outside | the route is not passed by Nginx; it exists only where the demo is switched on |
+| the server controlled from outside | the service can start one fixed script, nothing else; there is no Docker socket |
+
+The numbers can be changed in `.env` on the server: `DEMO_DURATION_SECONDS` (120), `DEMO_COOLDOWN_SECONDS` (300), `DEMO_DAILY_LIMIT` (24), `DEMO_USERS` (3), `DEMO_FAILURES` (4). If the container of the service is stopped or restarted during a run, the script gets the stop signal and still deletes the notes of its users (checked for a restart and for a forced recreate). The state of the rules (a run in progress, the pause, the count of the day) lives in the memory of the service, so a restart of the service starts the day again; only the owner can restart it.
+
+To see what the reviewer sees, open the site on the server, press **Start demo** and then **Dashboard** (a new tab).
+
 ## Update the running site
 
 Push to the deploy branch, then on the server:
@@ -270,6 +296,8 @@ and then `http://localhost:3000` on your computer. The password is the value of 
 
 ## Limits of this deploy
 
+- **The demo button is public**: anyone who opens the site can start the imitated users, within the limits above. The worst case is 48 minutes of light traffic a day; the price of the server does not depend on the traffic. During a run the notes of the bots are visible in the common list of notes (and a bot may delete a note a visitor has just opened: the bots delete only their own notes).
+- **The error tracker (GlitchTip) is not shown**: it has no read-only role, so a public view would need a proxy that blocks all changes, a second name and a manual first setup; the dashboard shows the errors, GlitchTip is a possible next step.
 - **A free name** (DuckDNS) is enough for a valid certificate, but it is not an own domain: it depends on that service.
 - **No backups.** The database lives in a Docker volume on the disk of the server; if the server is removed, the data are gone.
 - **One server**, no redundancy; the image is built on the server, not pulled from a registry.
