@@ -9,8 +9,9 @@ class MetricsInterface(ABC):
     """
 
     @abstractmethod
-    def increment(self, name: str) -> None:
-        """Count one event under this name (a counter), for example 'notes.created'."""
+    def increment(self, name: str, count: int = 1) -> None:
+        """Count events under this name (a counter), for example 'notes.created'.
+        count=0 only registers the name, so a graph shows a line of zeros instead of "No data"."""
 
     @abstractmethod
     def timing(self, name: str, milliseconds: float) -> None:

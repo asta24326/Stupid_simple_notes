@@ -171,8 +171,10 @@ class FakeMetrics(MetricsInterface):
         self.timings: dict[str, float] = {}
         self.gauges: dict[str, float] = {}
 
-    def increment(self, name: str) -> None:
-        self.increments.append(name)
+    def increment(self, name: str, count: int = 1) -> None:
+        # a zero only registers the name: it is not an event, so it is not remembered
+        if count:
+            self.increments.append(name)
 
     def timing(self, name: str, milliseconds: float) -> None:
         self.timings[name] = milliseconds

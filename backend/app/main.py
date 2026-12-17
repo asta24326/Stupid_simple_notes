@@ -86,6 +86,8 @@ agent_service = AgentService(llm_client, metrics)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Open the pool and start counting notes at startup; stop both at shutdown."""
     pool.open()
+    # register the counter with 0: the panel "Cache fallback" shows zeros, not "No data", while Redis is fine
+    metrics.increment("cache.fallback", 0)
     stop_reporting = threading.Event()
     reporter = threading.Thread(
         target=report_notes_total_forever,

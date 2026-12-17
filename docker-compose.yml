@@ -119,7 +119,9 @@ services:
       POSTGRES_POOL_MIN_SIZE: ${POSTGRES_POOL_MIN_SIZE:-2}
       POSTGRES_POOL_MAX_SIZE: ${POSTGRES_POOL_MAX_SIZE:-10}
       POSTGRES_POOL_TIMEOUT_SECONDS: ${POSTGRES_POOL_TIMEOUT_SECONDS:-2.0}
-      NOTES_COUNT_INTERVAL_SECONDS: ${NOTES_COUNT_INTERVAL_SECONDS:-3600}
+      # How often the notes are counted for the panel "Notes in total". 10 seconds, so the panel follows the demo
+      # (the table is small, a COUNT(*) every 10 s is nothing). For a big table set 3600 (the default of the code).
+      NOTES_COUNT_INTERVAL_SECONDS: ${NOTES_COUNT_INTERVAL_SECONDS:-10}
       # service name of Redis in the Compose network; app has no depends_on redis on purpose:
       # it must start and work even when Redis is down (as the cache is optional)
       REDIS_HOST: redis

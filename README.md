@@ -256,7 +256,7 @@ The app sends metrics to StatsD over UDP: requests, errors and duration per rout
 | -------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `STATSD_HOST`                  | `localhost` (`graphite` in Compose) | where StatsD is                                                                                        |
 | `STATSD_PORT`                  | `8125`                                | its UDP port                                                                                           |
-| `NOTES_COUNT_INTERVAL_SECONDS` | `3600`                                | how often the number of notes is counted (set it to `10` to watch the panel `Notes in total` move) |
+| `NOTES_COUNT_INTERVAL_SECONDS` | `3600` (code), `10` (Compose)         | how often the number of notes is counted for the panel `Notes in total`; 10 s in Compose so the panel follows the demo, 3600 for a big table |
 | `GRAFANA_ADMIN_PASSWORD`       | none, required by Compose               | password of the Grafana user `admin`                                                                 |
 
 Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md).

@@ -56,17 +56,17 @@ In Graphite, counters are under `stats_counts.`, gauges under `stats.gauges.` an
 
 ## Number of notes (gauge)
 
-`backend/app/repositories/db/notes_total.py` counts the notes that are not deleted (`count_notes` in `repositories/db/notes_count.py`) and sends the number as the gauge `notes.total`. It runs in a background thread started by the `lifespan` of `main.py`: it counts at once at startup, then once per `NOTES_COUNT_INTERVAL_SECONDS` (3600 by default).
+`backend/app/repositories/db/notes_total.py` counts the notes that are not deleted (`count_notes` in `repositories/db/notes_count.py`) and sends the number as the gauge `notes.total`. It runs in a background thread started by the `lifespan` of `main.py`: it counts at once at startup, then once per `NOTES_COUNT_INTERVAL_SECONDS` (3600 by default in the code, 10 in `docker-compose.yml` so the panel follows the demo).
 
 | Decision | Why |
 |---|---|
 | a schedule, not a count after every request | `COUNT(*)` reads many rows; at hundreds of requests per second it would be a load of its own |
-| one hour by default | the total changes slowly, the counters `notes.created` and `notes.deleted` show the fast changes |
+| one hour by default in the code | the total changes slowly, the counters `notes.created` and `notes.deleted` show the fast changes; the Compose file sets 10 seconds because the demo makes the total change in minutes and the table is small |
 | a stop flag (`threading.Event`) instead of `sleep` | the thread must end before the pool is closed, and a sleeping thread cannot be woken |
 | a database failure is logged and the loop goes on | the count must never break the app |
 | StatsD repeats the last gauge value every 10 s | the graph stays continuous between two counts |
 
-Between two counts the number can be up to an hour old; after a restart of Graphite alone the panel stays empty until the next count.
+Between two counts the number can be as old as the interval (an hour in the code, 10 seconds in Compose); after a restart of Graphite alone the panel stays empty until the next count.
 
 ## Dashboard
 

@@ -38,8 +38,8 @@ class StatsdMetrics(MetricsInterface):
         # target = the method the thread runs; daemon=True = the thread does not block the process exit
         threading.Thread(target=self._resolve_ip_address_forever, daemon=True).start()
 
-    def increment(self, name: str) -> None:
-        self._send(f"{name}:1|c")
+    def increment(self, name: str, count: int = 1) -> None:
+        self._send(f"{name}:{count}|c")
 
     def timing(self, name: str, milliseconds: float) -> None:
         self._send(f"{name}:{milliseconds}|ms")
