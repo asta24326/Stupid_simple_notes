@@ -3,10 +3,13 @@
 Every user runs in its own thread and repeats: wait a little, do one random action.
 A user deletes only the notes it created itself, and removes what is left when the script stops.
 
+The notes look like the notes of a real person (a title and a paragraph or a list, see demo_notes.py).
+
 Usage:
     python3 scripts/simulate_users.py                      # 7 users until Ctrl+C
     python3 scripts/simulate_users.py --users 10 --minutes 5
     python3 scripts/simulate_users.py --url http://localhost:8000
+    python3 scripts/simulate_users.py --seed 12            # create 12 notes and keep them (demo data)
 """
 
 import argparse
@@ -18,26 +21,20 @@ import urllib.error
 import urllib.request
 from collections import Counter
 
-TEXTS = [
-    "buy milk",
-    "call mom",
-    "finish the report",
-    "learn about percentiles",
-    "water the plants",
-    "read a chapter",
-    "plan the trip",
-    "fix the bug",
-]
+from demo_notes import NOTES, UPDATES
 
-# (action name, weight): a bigger weight means the action is chosen more often
+# (action name, weight): a bigger weight means the action is chosen more often.
+# The weights add up to 100, so they are percents: 70% reads (list, get, and "missing", a read of a note
+# that does not exist, which makes the 404 on the error panel) and 30% writes (create, update, delete).
 ACTIONS = [
-    ("list", 35),
-    ("create", 25),
-    ("get", 15),
+    ("list", 45),
+    ("get", 20),
+    ("missing", 5),
+    ("create", 10),
     ("update", 10),
     ("delete", 10),
-    ("missing", 5),
 ]
+READ_ACTIONS = {"list", "get", "missing"}
 
 MAX_OWN_NOTES = 15
 REQUEST_TIMEOUT_SECONDS = 5
@@ -54,6 +51,7 @@ class Npc(threading.Thread):
         self._stop_flag = stop
         self._statuses = statuses
         self._own_ids: list[int] = []
+        self._own_texts: dict[int, str] = {}  # the text a note was created with, for the updates
 
     def run(self) -> None:
         """Do one random action, sleep, repeat until the stop flag is raised."""
@@ -63,36 +61,42 @@ class Npc(threading.Thread):
         self._clean_up()
 
     def _act(self) -> None:
-        """Choose and run one action; too many own notes force a delete."""
+        """Choose and run one action. The substitutes below keep the share of reads and writes:
+        a read is replaced only by another read, a write only by another write."""
         names = [name for name, _ in ACTIONS]
         weights = [weight for _, weight in ACTIONS]
         action = random.choices(names, weights)[0]
-        if len(self._own_ids) >= MAX_OWN_NOTES:
-            action = "delete"
-        # an action that needs an own note falls back to create when there is none
-        if action in ("get", "update", "delete") and not self._own_ids:
-            action = "create"
+        if action == "get" and not self._own_ids:
+            action = "list"  # nothing of its own to read yet: read the list
+        if action in ("update", "delete") and not self._own_ids:
+            action = "create"  # nothing of its own to change yet: write a new note
+        if action == "create" and len(self._own_ids) >= MAX_OWN_NOTES:
+            action = "delete"  # enough own notes: make room instead of creating one more
         getattr(self, f"_do_{action}")()
 
     def _do_list(self) -> None:
         self._call("GET", "/api/notes")
 
     def _do_create(self) -> None:
-        text = f"npc-{self._number}: {random.choice(TEXTS)}"
+        text = random.choice(NOTES)
         status, body = self._call("POST", "/api/notes", {"text": text})
         if status == 201:
             self._own_ids.append(body["id"])
+            self._own_texts[body["id"]] = text
 
     def _do_get(self) -> None:
         self._call("GET", f"/api/notes/{random.choice(self._own_ids)}")
 
     def _do_update(self) -> None:
-        text = f"npc-{self._number}: {random.choice(TEXTS)} (edited)"
-        self._call("PUT", f"/api/notes/{random.choice(self._own_ids)}", {"text": text})
+        """Add a line about the progress to a note; the original text stays, so the note does not grow."""
+        note_id = random.choice(self._own_ids)
+        text = self._own_texts[note_id] + "\n\n" + random.choice(UPDATES)
+        self._call("PUT", f"/api/notes/{note_id}", {"text": text})
 
     def _do_delete(self) -> None:
         note_id = random.choice(self._own_ids)
         self._own_ids.remove(note_id)
+        self._own_texts.pop(note_id, None)
         self._call("DELETE", f"/api/notes/{note_id}")
 
     def _do_missing(self) -> None:
@@ -104,27 +108,47 @@ class Npc(threading.Thread):
         for note_id in self._own_ids:
             self._call("DELETE", f"/api/notes/{note_id}")
         self._own_ids.clear()
+        self._own_texts.clear()
 
     def _call(self, method: str, path: str, payload: dict | None = None) -> tuple[int, dict | None]:
         """Send one request; return the status and the JSON body (None if there is none)."""
-        data = json.dumps(payload).encode() if payload is not None else None
-        request = urllib.request.Request(
-            self._base_url + path,
-            data=data,
-            method=method,
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                status = response.status
-                raw = response.read()
-        except urllib.error.HTTPError as error:
-            status, raw = error.code, b""
-        except OSError:
-            # the server is not reachable: count it and go on
-            status, raw = 0, b""
-        self._statuses[f"{method} {status}"] += 1
-        return status, json.loads(raw) if raw else None
+        return send_request(self._base_url, self._statuses, method, path, payload)
+
+
+def send_request(
+    base_url: str, statuses: Counter, method: str, path: str, payload: dict | None = None
+) -> tuple[int, dict | None]:
+    """Send one request; count the answer; return the status and the JSON body (None if there is none)."""
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(
+        base_url + path,
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            status = response.status
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, b""
+    except OSError:
+        # the server is not reachable: count it and go on
+        status, raw = 0, b""
+    statuses[f"{method} {status}"] += 1
+    return status, json.loads(raw) if raw else None
+
+
+def seed_notes(base_url: str, count: int) -> None:
+    """Create realistic notes and leave them (the demo data of a fresh server).
+    The note about the trip is always among them, the other ones are chosen at random."""
+    statuses: Counter = Counter()
+    texts = [NOTES[0]] + random.sample(NOTES[1:], min(count - 1, len(NOTES) - 1))
+    random.shuffle(texts)
+    for text in texts:
+        send_request(base_url, statuses, "POST", "/api/notes", {"text": text})
+    print(f"{len(texts)} notes created and kept.")
+    print_summary(statuses)
 
 
 def print_summary(statuses: Counter) -> None:
@@ -137,7 +161,12 @@ def main() -> None:
     parser.add_argument("--url", default="http://localhost", help="base address (default: http://localhost)")
     parser.add_argument("--users", type=int, default=7, help="how many users (default: 7)")
     parser.add_argument("--minutes", type=float, default=0, help="stop after this time (default: until Ctrl+C)")
+    parser.add_argument("--seed", type=int, default=0, help="only create this many notes and keep them, then exit")
     arguments = parser.parse_args()
+
+    if arguments.seed:
+        seed_notes(arguments.url, arguments.seed)
+        return
 
     stop = threading.Event()
     statuses: Counter = Counter()

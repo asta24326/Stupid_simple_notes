@@ -53,6 +53,10 @@ A `404` or a `422` makes no card: they are the client's mistakes (they show on t
 - `docker compose stop app` and `docker compose kill app` are **manual stops**: Docker will not restart the container, whatever `restart: unless-stopped` says. A crash that triggers the restart policy has to come from the process itself, which is why `chaos-app` uses an out-of-memory kill.
 - `docker update` is not part of the compose file, so a plain `docker compose up -d app` leaves the small limit in place. `make restore` uses `--force-recreate` for this reason.
 
+## The notes of the bots
+
+70% of what the bots do is reading (the list, a note, and sometimes a note that does not exist, for the `404` on the error panel) and 30% is writing (create, change, delete, in equal parts), like in a real notes app. The bots create notes that look like real ones (a title and a paragraph or a list, see `scripts/demo_notes.py`) and sometimes add a line about the progress. `python3 scripts/simulate_users.py --seed 12` creates 12 notes and keeps them: the data of a fresh server (the note about a trip in 2025 is always there). Without `--seed` the users delete their notes when they stop.
+
 ## Useful commands during the demo
 
 ```bash

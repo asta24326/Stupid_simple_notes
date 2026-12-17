@@ -217,6 +217,26 @@ aws budgets create-budget --account-id $ACCOUNT \
   --budget file://budget.json --notifications-with-subscribers file://notify.json
 ```
 
+## Demo data and imitated traffic
+
+The imitated users (`scripts/simulate_users.py`, Compose profile `demo`) create notes that look like the notes of a real person: a title and a paragraph or a list (texts in `scripts/demo_notes.py`), and add lines like "Update: done." to them. Their actions are 70% reads and 30% writes (create, change, delete). They talk to Nginx inside the Compose network, so the traffic never leaves the server and costs nothing extra: the price of the server does not depend on the number of requests.
+
+**Fill a fresh server with notes** (they stay; the note about a trip in 2025 is always among them, it is the example for the assistant):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile demo run --rm simulator \
+  python -u /scripts/simulate_users.py --url http://nginx --seed 12
+```
+
+**Traffic for the Grafana dashboard, on demand and limited in time** (the terminal is busy for the given minutes; Ctrl+C stops it, and the users delete their notes at the end):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile demo run --rm simulator \
+  python -u /scripts/simulate_users.py --url http://nginx --users 3 --minutes 30
+```
+
+Do not start the simulator with `up -d` and leave it: it sends about 4 requests per second with 7 users, every request writes log lines (the logs of Docker are not rotated yet) and every created note stays in the database (a delete only marks it), so the disk and the notes of the reviewers would be mixed with the bots after some days.
+
 ## Update the running site
 
 Push to the deploy branch, then on the server:
