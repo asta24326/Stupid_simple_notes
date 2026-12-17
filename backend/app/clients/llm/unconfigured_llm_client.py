@@ -1,5 +1,5 @@
-from app.errors import LlmUnavailableError
-from app.llm.llm_client_interface import LlmClientInterface
+from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.domain.errors import LlmUnavailableError
 
 
 class UnconfiguredLlmClient(LlmClientInterface):

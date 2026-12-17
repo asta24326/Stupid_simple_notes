@@ -4,9 +4,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.config.constants import MAX_BATCH_SIZE
 from app.handlers.errors import register_error_handlers
 from app.handlers.notes_handler import get_notes_service, router
-from app.handlers.schemas import MAX_BATCH_SIZE
 from app.services.notes_service import NotesService
 from tests.fakes import FakeMetrics, FakeNotesRepository, FakeUnitOfWork
 

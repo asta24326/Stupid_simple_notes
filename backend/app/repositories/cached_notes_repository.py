@@ -3,10 +3,10 @@ import logging
 from dataclasses import asdict
 from datetime import datetime
 
-from app.cache.cache_interface import CacheInterface
-from app.cache.invalidation_list import InvalidationList
-from app.metrics.metrics_interface import MetricsInterface
-from app.models.note import Note
+from app.domain.note import Note
+from app.observability.metrics.metrics_interface import MetricsInterface
+from app.repositories.cache.cache_interface import CacheInterface
+from app.repositories.cache.invalidation_list import InvalidationList
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 logger = logging.getLogger(__name__)

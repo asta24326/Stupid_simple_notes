@@ -5,8 +5,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.config.constants import REQUEST_ID_HEADER
 from app.handlers.errors import register_error_handlers
-from app.handlers.middleware import REQUEST_ID_HEADER, request_id_middleware
+from app.middleware.request_id import request_id_middleware
 
 
 def build_test_app() -> FastAPI:

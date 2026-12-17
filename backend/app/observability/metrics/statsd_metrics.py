@@ -3,7 +3,7 @@ import socket
 import threading
 import time
 
-from app.metrics.metrics_interface import MetricsInterface
+from app.observability.metrics.metrics_interface import MetricsInterface
 
 logger = logging.getLogger(__name__)
 

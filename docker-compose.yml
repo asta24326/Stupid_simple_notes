@@ -78,7 +78,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     image: notes-app
-    command: ["python", "-m", "app.migrate"]
+    command: ["python", "-m", "app.repositories.db.migrate"]
     environment:
       POSTGRES_HOST: db
       POSTGRES_USER: ${POSTGRES_USER}

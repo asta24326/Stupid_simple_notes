@@ -4,7 +4,7 @@ import threading
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from app.metrics.metrics_interface import MetricsInterface
+from app.observability.metrics.metrics_interface import MetricsInterface
 from app.repositories.db.notes_count import count_notes
 
 logger = logging.getLogger(__name__)

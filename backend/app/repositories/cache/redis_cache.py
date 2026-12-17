@@ -3,8 +3,8 @@ import logging
 from redis import Redis
 from redis.exceptions import RedisError
 
-from app.cache.cache_interface import CacheInterface
-from app.metrics.metrics_interface import MetricsInterface
+from app.observability.metrics.metrics_interface import MetricsInterface
+from app.repositories.cache.cache_interface import CacheInterface
 
 logger = logging.getLogger(__name__)
 

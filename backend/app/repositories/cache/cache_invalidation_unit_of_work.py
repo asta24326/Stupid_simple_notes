@@ -1,6 +1,6 @@
-from app.abstract_unit_of_work import AbstractUnitOfWork
-from app.cache.cache_interface import CacheInterface
-from app.cache.invalidation_list import InvalidationList
+from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
+from app.repositories.cache.cache_interface import CacheInterface
+from app.repositories.cache.invalidation_list import InvalidationList
 
 
 class CacheInvalidationUnitOfWork(AbstractUnitOfWork):

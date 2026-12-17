@@ -1,6 +1,6 @@
 from redis.exceptions import RedisError
 
-from app.cache.redis_cache import RedisCache
+from app.repositories.cache.redis_cache import RedisCache
 from tests.fakes import FakeMetrics
 
 

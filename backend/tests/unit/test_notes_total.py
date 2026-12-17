@@ -3,7 +3,7 @@ import threading
 
 import psycopg
 
-from app.metrics.notes_total import report_notes_total, report_notes_total_forever
+from app.repositories.db.notes_total import report_notes_total, report_notes_total_forever
 from tests.fakes import FakeMetrics, FakePoolForCounting
 
 

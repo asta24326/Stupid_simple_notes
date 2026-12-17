@@ -4,10 +4,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.errors import LlmTimeoutError, LlmUnavailableError
+from app.config.constants import MAX_QUESTION_LENGTH
+from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 from app.handlers.agent_handler import get_agent_service, router
 from app.handlers.errors import register_error_handlers
-from app.handlers.schemas import MAX_QUESTIONS_LENGTH
 from app.services.agent_service import AgentService
 from tests.fakes import FakeLlmClient, FakeMetrics
 
@@ -49,7 +49,7 @@ def test_ask_strips_spaces_around_the_question():
         {},
         {"question": ""},
         {"question": "     "},
-        {"question": "x" * (MAX_QUESTIONS_LENGTH + 1)},
+        {"question": "x" * (MAX_QUESTION_LENGTH + 1)},
         {"question": 123},
         {"text": "wrong field name"},
     ],
@@ -70,7 +70,7 @@ def test_ask_accepts_a_question_of_max_length():
     """The limit is inclusive: exactly the maximum is still fine."""
     test_client = make_test_client(FakeLlmClient())
 
-    response = test_client.post("/api/agent/ask", json={"question": "x" * MAX_QUESTIONS_LENGTH})
+    response = test_client.post("/api/agent/ask", json={"question": "x" * MAX_QUESTION_LENGTH})
 
     assert response.status_code == 200
 

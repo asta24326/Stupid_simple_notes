@@ -1,6 +1,7 @@
 import pytest
 
-from app.request_context import SAFE_REQUEST_ID_PATTERN, resolve_request_id
+from app.config.constants import SAFE_REQUEST_ID_PATTERN
+from app.observability.request_context import resolve_request_id
 
 
 @pytest.mark.parametrize("header_value", ["abc-123", "ABC_def", "x" * 64])

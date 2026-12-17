@@ -2,8 +2,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.handlers.errors import register_error_handlers
-from app.handlers.metrics_middleware import make_metrics_middleware
-from app.handlers.middleware import request_id_middleware
+from app.middleware.metrics import make_metrics_middleware
+from app.middleware.request_id import request_id_middleware
 from tests.fakes import FakeMetrics
 
 

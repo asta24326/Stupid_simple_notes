@@ -1,4 +1,4 @@
-from app.cache.invalidation_list import InvalidationList
+from app.repositories.cache.invalidation_list import InvalidationList
 from tests.fakes import FakeRedisCache
 
 

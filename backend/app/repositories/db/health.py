@@ -2,13 +2,10 @@ import logging
 
 import psycopg
 
-from app.config import Settings
+from app.config.constants import CONNECT_TIMEOUT_SECONDS
+from app.config.settings import Settings
 
 logger = logging.getLogger(__name__)
-
-CONNECT_TIMEOUT_SECONDS = 2
-# healthcheck in docker compose waits for 3 secs, so we should response faster
-# otherwise docker compose will see timeout instead of handled 503 error
 
 
 def is_database_available(settings: Settings) -> bool:

@@ -4,8 +4,9 @@ import httpx
 import pytest
 from openai import APITimeoutError, OpenAIError
 
-from app.errors import LlmTimeoutError, LlmUnavailableError
-from app.llm.nemotron_client import MAX_ANSWER_TOKENS, NemotronClient
+from app.clients.llm.nemotron_client import NemotronClient
+from app.config.constants import MAX_ANSWER_TOKENS
+from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 
 
 class FakeCompletions:

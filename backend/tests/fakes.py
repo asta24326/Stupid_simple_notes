@@ -1,12 +1,12 @@
 from contextlib import contextmanager
 from datetime import datetime
 
-from app.abstract_unit_of_work import AbstractUnitOfWork
-from app.cache.cache_interface import CacheInterface
-from app.errors import LlmError
-from app.llm.llm_client_interface import LlmClientInterface
-from app.metrics.metrics_interface import MetricsInterface
-from app.models.note import Note
+from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.domain.errors import LlmError
+from app.domain.note import Note
+from app.observability.metrics.metrics_interface import MetricsInterface
+from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
+from app.repositories.cache.cache_interface import CacheInterface
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 

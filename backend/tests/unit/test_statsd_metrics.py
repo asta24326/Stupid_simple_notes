@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from app.metrics.statsd_metrics import StatsdMetrics
+from app.observability.metrics.statsd_metrics import StatsdMetrics
 
 
 @pytest.fixture

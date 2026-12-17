@@ -105,7 +105,7 @@ restore:
 
 # Apply the database migrations that are not applied yet (the database must be running: make db)
 migrate:
-	cd backend && python3 -m app.migrate
+	cd backend && python3 -m app.repositories.db.migrate
 
 # Run the API with auto-reload on http://127.0.0.1:8000
 run:

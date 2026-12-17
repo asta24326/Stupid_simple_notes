@@ -2,8 +2,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
+from app.handlers.mappers import answer_to_out
 from app.handlers.schemas import AnswerOut, AskRequest
 from app.services.agent_service import AgentService
+from app.services.models import AskQuery
 
 router = APIRouter(prefix="/api/agent")
 
@@ -20,5 +22,5 @@ AgentServiceDependency = Annotated[AgentService, Depends(get_agent_service)]
 def ask_agent(body: AskRequest, service: AgentServiceDependency):
     """Send a question to the assistant and return its answer."""
 
-    answer = service.ask(body.question)
-    return AnswerOut(answer=answer)
+    answer = service.ask(AskQuery(question=body.question))
+    return answer_to_out(answer)

@@ -1,12 +1,8 @@
 from openai import APITimeoutError, OpenAI, OpenAIError
 
-from app.errors import LlmTimeoutError, LlmUnavailableError
-from app.llm.llm_client_interface import LlmClientInterface
-
-NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-
-# Enough for an answer about notes; the model must not write endlessly
-MAX_ANSWER_TOKENS = 1024
+from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.config.constants import MAX_ANSWER_TOKENS, NVIDIA_BASE_URL
+from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 
 
 class NemotronClient(LlmClientInterface):

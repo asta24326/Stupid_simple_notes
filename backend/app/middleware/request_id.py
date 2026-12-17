@@ -6,11 +6,11 @@ from contextvars import Token
 import sentry_sdk
 from fastapi import Request, Response
 
+from app.config.constants import REQUEST_ID_HEADER
 from app.handlers.errors import handle_unexpected_error
-from app.request_context import request_id_var, resolve_request_id
+from app.observability.request_context import request_id_var, resolve_request_id
 
 logger = logging.getLogger(__name__)
-REQUEST_ID_HEADER = "X-Request-Id"
 
 
 async def process_request(

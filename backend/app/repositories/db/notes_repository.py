@@ -1,6 +1,6 @@
 import psycopg
 
-from app.models.note import Note
+from app.domain.note import Note
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 

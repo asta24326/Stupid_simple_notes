@@ -1,7 +1,7 @@
 from pathlib import Path
 
-import app.migrate as migrate_module
-from app.migrate import collect_pending_files, find_migration_files
+import app.repositories.db.migrate as migrate_module
+from app.repositories.db.migrate import collect_pending_files, find_migration_files
 
 
 def test_pending_files_skip_applied_versions() -> None:

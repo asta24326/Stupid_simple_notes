@@ -3,11 +3,8 @@ from pathlib import Path
 
 import psycopg
 
-from app.config import Settings
-
-# Folder with the numbered .sql files, in the repository root next to db/init.sql
-# __file__ is this file; parents[2] goes two folders up from backend/app, to the repository root
-MIGRATIONS_DIRECTORY = Path(__file__).resolve().parents[2] / "db" / "migrations"
+from app.config.constants import MIGRATIONS_DIRECTORY
+from app.config.settings import Settings
 
 
 def find_migration_files() -> list[Path]:
