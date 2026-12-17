@@ -83,7 +83,7 @@ backend/
 - Request, note and cache metrics (StatsD, Graphite) and the number of notes, with a ready Grafana dashboard; the API keeps working without them
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
-- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
+- The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command, locally or on one AWS server ([docs/deploy.md](docs/deploy.md))
 - 228 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
 - A notes assistant: `POST /api/agent/ask` sends a question to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
@@ -457,6 +457,10 @@ The real database and Redis are checked by running the stack: CI starts it with 
 
 Every test with what it checks, and the gaps: [docs/tests.md](docs/tests.md).
 
+## Deploy to AWS
+
+The same `docker-compose.yml` runs on one EC2 server (Ubuntu 24.04, `t3.medium`) in AWS: a firewall that opens only the site (80) to everyone and SSH (22) to one address, a deploy branch that the server clones, a `.env` with random passwords made on the server, the assistant switched on by a key typed on the server, and a budget alert. HTTPS comes from Caddy (a certificate from Let's Encrypt, renewed by itself) on a free DuckDNS name, enabled with `docker-compose.prod.yml`. The step-by-step commands, the measured memory and disk, the cost and the limits (no backups, one server) are in [docs/deploy.md](docs/deploy.md).
+
 ## Production notes
 
 Already in place:
@@ -475,7 +479,7 @@ To be done next:
 
 - build the image in CI, push it to a registry and only pull it on the server (now it is built where it runs)
 - keep secrets in a secrets manager instead of a `.env` file on the server
-- HTTPS: a TLS certificate on Nginx
+- an own domain instead of the free DuckDNS name (the AWS deploy already has HTTPS through Caddy, see [docs/deploy.md](docs/deploy.md))
 - bake `frontend/` into an Nginx image instead of a bind mount, so the server needs no source files
 - several Uvicorn workers (or Gunicorn) for more than one CPU core
 - a limit on the health query itself (`statement_timeout`); only the connection has a timeout, and it has not been tested against a silent host

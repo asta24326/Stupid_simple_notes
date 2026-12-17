@@ -1,0 +1,39 @@
+# The production addition: HTTPS in front of Nginx. It is used together with the main file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
+# Needs DOMAIN in .env: the host name of the site (for example notes-demo.duckdns.org), already
+# pointing at this server, and the ports 80 and 443 open in the firewall (80 is needed for the certificate check).
+# The main file alone (local work, CI) stays as it is: Nginx publishes port 80 and there is no Caddy.
+
+services:
+  nginx:
+    # !reset [] = remove the ports of the main file: from outside only Caddy can reach Nginx
+    ports: !reset []
+    volumes:
+      # merged with the volumes of the main file: the trusted header with the address of the visitor
+      - ./nginx/real_ip.conf:/etc/nginx/conf.d/real_ip.conf:ro
+
+  caddy:
+    image: caddy:2.11.9
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      nginx:
+        condition: service_started
+    networks:
+      - frontend
+    restart: unless-stopped
+    mem_limit: 128m
+    # 443/udp = HTTP/3, optional; 80 = the certificate check and the redirect to https
+    # caddy_data = the certificates: if it is lost, Caddy asks for new ones (Let's Encrypt limits how often)
+
+volumes:
+  caddy_data:
+  caddy_config:

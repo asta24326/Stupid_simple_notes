@@ -1,0 +1,11 @@
+# Caddy is the front door in production: it speaks HTTPS with the visitors and passes the requests to Nginx.
+# {$DOMAIN} is the host name of the site, taken from the environment (see docker-compose.prod.yml).
+# For a real host name Caddy asks Let's Encrypt for a certificate by itself, renews it before it expires
+# and redirects http:// to https://; the certificates are kept in the volume caddy_data.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy nginx:80
+}
+# encode gzip = compress the answers
+# reverse_proxy nginx:80 = pass every request to the service "nginx" of the Compose network (port 80, plain HTTP inside)
+#   Caddy adds the header X-Forwarded-For with the address of the visitor; nginx/real_ip.conf makes use of it
