@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (222 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (228 in total).
 
 ## Levels
 
@@ -61,6 +61,7 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 | StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
 | Assistant service (`AgentService`) | unit | `unit/test_agent_service.py` | 5 |
+| Direction of imports between the layers | unit | `unit/test_layers.py` | 6 |
 | Model client (`NemotronClient`) | unit | `unit/test_nemotron_client.py` | 6 |
 | Assistant HTTP API and error mapping | component | `component/test_agent_handler.py` | 13 |
 | Metrics middleware | component | `component/test_metrics_middleware.py` | 6 |

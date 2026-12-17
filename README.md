@@ -1,6 +1,6 @@
 # Notes App
 
-A small notes service built from scratch: a layered **FastAPI** backend on top of **PostgreSQL**, with request tracing and structured logging.
+A small notes service built from scratch, as a learning project in backend and DevOps: a layered **FastAPI** backend on **PostgreSQL** with a **Redis** cache, a full observability stack (metrics, logs, error tracking), an **assistant** that talks to a language model, and a small browser interface. The whole stack starts with one Docker Compose command.
 
 Source: https://github.com/asta24326/Stupid_simple_notes
 
@@ -24,33 +24,48 @@ Client ──▶ Nginx ──▶ FastAPI app ──▶ handler ──▶ NotesSe
 
 | Layer            | Role                                                                                                                                               |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `handlers`     | HTTP only: routes, status codes, mapping domain errors to responses                                                                                |
-| `services`     | business rules: text validation, log events (`NotesService`); the assistant (`AgentService`). Knows nothing about HTTP or SQL                      |
+| `handlers`     | HTTP only: routes, status codes, mapping domain errors to responses; turns a request into a request object of the service and the result into a response schema |
+| `middleware`   | work for every request: request id, one log line, request metrics (`backend/app/middleware/`)                                                      |
+| `services`     | business rules: text validation, log events (`NotesService`); the assistant (`AgentService`). Takes one request object per operation (`services/models.py`). Knows nothing about HTTP or SQL |
 | `repositories` | storage behind an interface; the real one talks to PostgreSQL, and a cached one in front of it reads through Redis                                 |
-| `llm`          | the model client behind an interface (`LlmClientInterface`, `NemotronClient`); it turns the errors of the library into our own (`backend/app/llm/`)  |
-| `cache`        | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/cache/`)                             |
-| `unit of work` | transaction boundary (`repositories/db/unit_of_work.py`): commit on success, rollback on error; a wrapper cleans the cache only after the commit |
+| `clients`      | external services behind an interface: the model client (`LlmClientInterface`, `NemotronClient`) turns the errors of the library into our own (`backend/app/clients/llm/`) |
+| `cache`        | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/repositories/cache/`)                |
+| `unit of work` | transaction boundary (interface in `repositories/abstract_unit_of_work.py`, database implementation in `repositories/db/unit_of_work.py`): commit on success, rollback on error; a wrapper cleans the cache only after the commit |
+| `domain`       | the entity all layers share (`Note`) and the errors of the application (`domain/errors.py`); imports nothing                                       |
+| `observability`| logging setup, error tracker setup, request id storage and the metrics client (`backend/app/observability/`)                                        |
+| `config`       | settings from environment variables (`settings.py`) and every constant of the application (`constants.py`)                                         |
 
-Each layer depends on the next one only through an interface, so the tests replace the database with in-memory fakes.
+Each layer depends on the next one only through an interface, so the tests replace the database with in-memory fakes. The direction of imports is `handlers → services → repositories → domain`: a lower layer never imports a higher one, and `backend/tests/unit/test_layers.py` fails if it does.
+
+Between the layers goes an object, not loose values: a handler builds a request object of the service (`CreateNoteCommand`, `GetNoteQuery`, ...; a command changes data, a query reads) and turns the result into an API schema (`handlers/mappers.py`), so the API can change its shape without touching the service.
+
+```
+backend/            the application (FastAPI), its tests, Dockerfile, requirements
+frontend/           browser interface: plain HTML, CSS and JS, served by Nginx
+nginx/              reverse proxy and static files
+db/migrations/      numbered .sql migrations
+grafana/            dashboard and data source (provisioning)
+graphite/           metrics storage settings
+scripts/            check and fix scripts, the traffic simulator for the demo
+docs/               architecture, agent, metrics, tests, error tracking, demo
+docker-compose.yml  the whole stack
+```
 
 ```
 backend/
   app/
-    handlers/          routes (notes, assistant, health), error handlers, middleware
-    services/          NotesService (business rules), AgentService (the assistant)
-    llm/               model client interface, NemotronClient, a stand-in for "no key"
-    repositories/      repository interface, PostgreSQL implementation and the cached repository
-    cache/             cache contract, Redis cache, list of planned changes, cache unit of work
-    metrics/           metrics contract and the StatsD client
-    models/            Note
-    errors.py          domain errors (empty text, text too long, note not found)
-    abstract_unit_of_work.py  interface of the transaction boundary
-    config.py          settings from environment variables
-    logging_config.py  logging setup (dictConfig) and the request id filter
-    request_context.py request id storage (ContextVar) and validation
+    handlers/          routes (notes, assistant, health), API schemas, mappers, error handlers
+    middleware/        request id, request metrics
+    services/          NotesService, AgentService and their request objects (models.py)
+    clients/llm/       model client interface, NemotronClient, a stand-in for "no key"
+    repositories/      repository interface, PostgreSQL implementation, the cached repository
+      cache/           cache contract, Redis cache, list of planned changes, cache unit of work
+    observability/     logging setup, error tracker setup, request id, and metrics/ (contract and the StatsD client)
+    domain/            Note (the entity all layers share) and errors.py (empty text, text too long, note not found, ...)
+    config/            settings.py (environment variables) and constants.py (all constants: limits, formats, names)
     main.py            application assembly
   tests/
-    unit/              one class at a time, dependencies replaced by fakes
+    unit/              one class at a time, dependencies replaced by fakes; test_layers.py checks the direction of imports
     component/         several layers together on fakes (handlers, service with the cache)
 ```
 
@@ -69,11 +84,11 @@ backend/
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command
-- Unit and component tests for the service, the cache, the HTTP layer, the middleware, the health check and the logging setup (see [docs/tests.md](docs/tests.md))
+- 228 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
 - A notes assistant: `POST /api/agent/ask` sends a question to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
-- A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: list with "Load more", create, edit, delete
+- A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
 
-![Notes App in the browser](docs/frontend.png)
+![The browser interface: the notes window and the assistant chat](docs/UI_design.png)
 
 ## Run the whole stack in Docker
 
@@ -99,7 +114,7 @@ Browser ──▶ nginx :80 ──▶ app :8000 ──▶ db :5432
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `nginx`                       | the public entry (port 80): serves `frontend/` and forwards `/api/` to `app`                                   |
 | `app`                         | FastAPI under Uvicorn; healthy when `GET /api/health` answers `200`                                              |
-| `migrate`                     | one-shot job from the same image: `python -m app.migrate`, then it exits                                           |
+| `migrate`                     | one-shot job from the same image: `python -m app.repositories.db.migrate`, then it exits                                           |
 | `db`                          | PostgreSQL 16, data in the volume `pgdata`                                                                         |
 | `redis`                       | the cache: 64 MB at most, the least recently used keys are evicted, no data on disk                                  |
 | `graphite`                    | StatsD and Graphite: receives and stores the metrics, data in the volume `graphite_data`                           |
@@ -150,7 +165,7 @@ make db        # start PostgreSQL
 make migrate   # apply new migrations
 ```
 
-The runner (`backend/app/migrate.py`) remembers what it has applied in the table `schema_migrations`. A second run does nothing (`Nothing to apply`). Each migration runs in one transaction together with its record in that table, so a failed migration leaves the database unchanged and stops the run.
+The runner (`backend/app/repositories/db/migrate.py`) remembers what it has applied in the table `schema_migrations`. A second run does nothing (`Nothing to apply`). Each migration runs in one transaction together with its record in that table, so a failed migration leaves the database unchanged and stops the run.
 
 ### Add a migration
 
@@ -404,7 +419,7 @@ Note text and other user data are never written to the log.
 | ------------- | --------------------------------------------------------- | -------- |
 | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 
-Setup lives in `backend/app/logging_config.py`. It is called once at startup and is safe to call again: it replaces the handlers instead of adding new ones.
+Setup lives in `backend/app/observability/logging_config.py`. It is called once at startup and is safe to call again: it replaces the handlers instead of adding new ones.
 
 ## Tests
 
@@ -434,6 +449,8 @@ They cover:
 - the notes counter: one gauge per count, a database failure only logged, the loop stops on a flag, and it is stopped before the pool is closed
 - the connection pool: a connection goes back to the pool after a request (also after an error), the rollback comes before giving it back, no free connection gives `503` (busy or unreachable, told apart by the pool statistics)
 - error tracking: nothing starts without a DSN, a `500` and the two `503` make exactly one event each (two different cards), `400`, `404` and `422` make none, the request id is a tag, and the note text, the body, the cookies and secret headers are never in an event
+- the assistant: the service, the model client on a fake library object, the HTTP statuses `200`, `422`, `503`, `504`, no question text in the log; no network and no tokens
+- the layers: `test_layers.py` reads the imports of every file and fails if a lower layer imports a higher one
 - the cache: a second read comes from the cache, writes clean it only after the commit, a rollback leaves it untouched, a Redis failure or a damaged entry never breaks a request
 
 The real database and Redis are checked by running the stack: CI starts it with Docker Compose and calls the API with `curl` from outside. Tests against a real Postgres and a real Redis are not written yet.

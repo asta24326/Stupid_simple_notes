@@ -29,14 +29,14 @@ the database repository (a decorator), so the service does not know that a cache
 ## Layers
 
 ### Handler (transport layer)
-- **Files:** `backend/app/handlers/notes_handler.py`
-- **Does:** receives the HTTP request, gets already validated data, calls the service, returns status code and body.
+- **Files:** `backend/app/handlers/notes_handler.py`, `agent_handler.py`, `health_check_handler.py`, `mappers.py`
+- **Does:** receives the HTTP request, gets already validated data, builds the request object of the service (`CreateNoteCommand(text=body.text)`), calls the service, turns the result into an API schema (`note_to_out`) and returns status code and body.
 - **Must not:** contain business rules, SQL, or decide transaction boundaries.
 - **Rule of thumb:** a route function is a few lines: call the service, return the result.
 
 ### Schemas (DTO = Data Transfer Object)
 - **Files:** `backend/app/handlers/schemas.py`
-- **Does:** describes the shape of data at the API border: types, `min_length`, `max_length`, `ge`/`le`.
+- **Does:** describes the shape of data at the API border: types, `min_length`, `max_length`, `ge`/`le`. The limits come from `backend/app/config/constants.py`.
 - **Must not:** know anything about the database.
 
 ### Error mapping
@@ -45,17 +45,17 @@ the database repository (a decorator), so the service does not know that a cache
 - **Must not:** invent new business rules.
 
 ### Middleware
-- **Files:** `backend/app/handlers/middleware.py` (request id and log line), `backend/app/handlers/metrics_middleware.py` (metrics)
+- **Files:** `backend/app/middleware/request_id.py` (request id and log line), `backend/app/middleware/metrics.py` (metrics)
 - **Does:** cross-cutting work for every request: creates `request_id` (stored in a `ContextVar` and set as a tag of the error tracker), logs the request, returns the id to the client; counts the request and measures its duration under the route template. The metrics middleware is registered last, so it is the outermost and also sees the `500` answers.
 - **Must not:** know about specific endpoints.
 
 ### Metrics
-- **Files:** `backend/app/metrics/metrics_interface.py` (contract), `backend/app/metrics/statsd_metrics.py`
+- **Files:** `backend/app/observability/metrics/metrics_interface.py` (contract), `backend/app/observability/metrics/statsd_metrics.py`
 - **Does:** sends counters, timers and gauges to StatsD over UDP. One object is created in `main.py` and given to the middleware, the service, the cached repository and the Redis cache. A background thread (`notes_total.py`, started by the `lifespan`) counts the notes with `count_notes` and sends the gauge `notes.total`. See [metrics.md](metrics.md).
 - **Must not:** wait or raise because of the network.
 
 ### Error tracking
-- **Files:** `backend/app/sentry_setup.py`, the calls in `backend/app/handlers/errors.py`
+- **Files:** `backend/app/observability/sentry_setup.py`, the calls in `backend/app/handlers/errors.py`
 - **Does:** `init_sentry` starts the SDK once, at import of `main.py`, and does nothing without a DSN. The privacy options and the `before_send` filter keep the note text, the body, the cookies and secret headers out of every event. The SDK does not turn log lines into events: a card exists only where a handler calls `capture_exception`. See [error-tracking.md](error-tracking.md).
 - **Must not:** wait or raise because of the tracker; send anything about a 4xx.
 
@@ -71,8 +71,9 @@ the database repository (a decorator), so the service does not know that a cache
 - **Must not:** contain business rules. Tests build their own small app and replace the same providers with fakes.
 
 ### Service (business layer)
-- **Files:** `backend/app/services/notes_service.py`
+- **Files:** `backend/app/services/notes_service.py`, `agent_service.py`, `models.py`
 - **Does:**
+  - takes **one request object per operation** (`models.py`: `CreateNoteCommand`, `UpdateNoteCommand`, `DeleteNoteCommand`, `DeleteNotesCommand`, `GetNoteQuery`, `ListNotesQuery`, `AskQuery`; a command changes data, a query reads) and returns the entity `Note` or `Answer`; the objects are frozen dataclasses with no logic;
   - business rules (text is not empty, note must exist, batch size, duplicates);
   - raises domain errors (`NoteNotFoundError`, validation errors);
   - owns the **transaction boundary** with `with self._unit_of_work:`;
@@ -97,17 +98,17 @@ the database repository (a decorator), so the service does not know that a cache
 - **Must not:** contain SQL or Redis calls (it talks to the `CacheInterface`), clear the cache before the commit, or raise because of the cache.
 
 ### Cache contract and Redis cache
-- **Files:** `backend/app/cache/cache_interface.py`, `backend/app/cache/redis_cache.py`
+- **Files:** `backend/app/repositories/cache/cache_interface.py`, `backend/app/repositories/cache/redis_cache.py`
 - **Does:** `CacheInterface` is the contract (`get`, `set` with a lifetime, `delete`, `increment`, all on strings). `RedisCache` implements it with the `redis` client and **never raises**: a Redis error is logged as `WARNING` and looks like a miss (`None`).
 - **Must not:** know about notes.
 
 ### Invalidation list and cache unit of work
-- **Files:** `backend/app/cache/invalidation_list.py`, `backend/app/cache/cache_invalidation_unit_of_work.py`
+- **Files:** `backend/app/repositories/cache/invalidation_list.py`, `backend/app/repositories/cache/cache_invalidation_unit_of_work.py`
 - **Does:** `InvalidationList` is a notebook of planned cache changes (keys to delete, counters to increment). `CacheInvalidationUnitOfWork` wraps the real unit of work: `commit` commits the database first and only then applies the notebook; `rollback` rolls back and forgets the notebook.
 - **Must not:** apply anything before the commit succeeded.
 
 ### Unit of Work
-- **Files:** `backend/app/abstract_unit_of_work.py` (the contract), `backend/app/repositories/db/unit_of_work.py` (database)
+- **Files:** `backend/app/repositories/abstract_unit_of_work.py` (the contract), `backend/app/repositories/db/unit_of_work.py` (database)
 - **Does:** one transaction per business operation: `commit` on success, `rollback` if an exception leaves the `with` block. `__enter__` and `__exit__` are written once in `AbstractUnitOfWork`; `commit` and `rollback` are implemented by the database unit of work and by the cache wrapper.
 - **Must not:** know the business meaning of the operation.
 
@@ -115,16 +116,17 @@ the database repository (a decorator), so the service does not know that a cache
 `POST /api/agent/ask` goes through `AgentService` to `LlmClientInterface`; `NemotronClient` calls the NVIDIA API and turns every library error into `LlmTimeoutError` or `LlmUnavailableError`. Unlike cache and metrics the client **raises**: without an answer there is nothing to return. Without a key `main.py` plugs in `UnconfiguredLlmClient`, so the app starts and the route answers `503`. Details: [agent.md](agent.md).
 
 ### Domain
+- **Files:** `backend/app/domain/note.py`, `backend/app/domain/errors.py`
 - **Does:** entities (`Note`) and domain errors (`NoteNotFoundError`, ...): the shared language of all layers.
 - **Must not:** import FastAPI or psycopg.
 
 ### Config
-- **Files:** `Settings` (reads `.env`)
-- **Does:** all settings in one place.
+- **Files:** `backend/app/config/settings.py` (`Settings`, reads `.env`), `backend/app/config/constants.py` (every constant of the application: limits such as text length, page sizes, batch size, question length; fixed names and formats such as the request id header, the log format, the safe headers; the model address, the migrations folder)
+- **Does:** all settings in one place; the constants do not change per environment, so they are not settings. A module does not define its own constants: it imports them from here.
 - **Must not:** be replaced by scattered `os.environ` calls.
 
 ### Infrastructure
-- **Files:** `backend/app/migrate.py`, `db/migrations/*.sql`, logging config, `Makefile`, `.github/workflows/`, `backend/Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml`, `nginx/default.conf`
+- **Files:** `backend/app/repositories/db/migrate.py`, `db/migrations/*.sql`, `backend/app/observability/logging_config.py`, `Makefile`, `.github/workflows/`, `backend/Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml`, `nginx/default.conf`
 - **Does:** database schema (versioned SQL migrations, table `schema_migrations`), running, checks, CI, the container image and the Docker stack (next section).
 
 ## Docker stack
@@ -150,7 +152,7 @@ app ──HTTP──► glitchtip ──► glitchtip-db     (only with the prof
 |---|---|---|
 | `nginx` | `nginx:1.27` | the public entry: serves `frontend/`, forwards `/api/` to `app` with the client headers |
 | `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
-| `migrate` | `notes-app` (the same image) | runs `python -m app.migrate` and exits; its command replaces the default `CMD` |
+| `migrate` | `notes-app` (the same image) | runs `python -m app.repositories.db.migrate` and exits; its command replaces the default `CMD` |
 | `db` | `postgres:16` | data in the volume `pgdata`; healthy when `pg_isready` succeeds |
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
 | `graphite` | `graphiteapp/graphite-statsd:1.1.10-5` | StatsD and Graphite; retention and percentiles set by files in `graphite/`; data in `graphite_data` |
@@ -261,6 +263,17 @@ Settings: `POSTGRES_POOL_MIN_SIZE` (2), `POSTGRES_POOL_MAX_SIZE` (10), `POSTGRES
 
 Extra connections are closed by the pool only after they stay idle for `max_idle` (10 minutes by default), so after a load peak the number of open connections stays high for a while.
 
+## Layer rules
+
+```
+handlers, middleware  ──▶  services  ──▶  repositories (+ cache)  ──▶  domain
+                              └────────▶  clients (the model)
+```
+
+A layer imports only from the layers below it (and from `config`, `domain` and `observability`: logging, error tracker, metrics). Handlers never import repositories, services never import handlers, the domain imports nothing. `backend/tests/unit/test_layers.py` reads the imports of every file and fails on a wrong direction; the same test file checks the checker on small examples.
+
+Between two layers goes an object: the handler builds a request object of the service from the API schema and turns the entity it gets back into an API schema (`handlers/mappers.py`). The service does not know the API schema, so a change of the API does not reach it.
+
 ## Where each decision lives
 
 | Decision | Layer |
@@ -279,10 +292,10 @@ Extra connections are closed by the pool only after they stay idle for `max_idle
 | "Can the app reach the database?" | DB check (`repositories/db/health.py`) |
 | `200` or `503` for the health route | Health handler |
 | Which real function fills which empty provider | `main.py` |
-| How many connections the app may open, how long a request waits | Pool settings (`config.py`), pool in `main.py` |
+| How many connections the app may open, how long a request waits | Pool settings (`config/settings.py`), pool in `main.py` |
 | No free connection is a `503`, not a hang; busy or unreachable | `DatabaseBusyError` / `DatabaseUnreachableError` raised in `provide_notes_service`, mapped in Error mapping |
 | Which errors become a card in the tracker | Error mapping (an explicit `capture_exception` in three handlers; 4xx none) |
-| What must never leave the app in a report | `sentry_setup.py` (options and the `before_send` filter) |
+| What must never leave the app in a report | `observability/sentry_setup.py` (options and the `before_send` filter) |
 | Who starts first, who waits | Compose `depends_on` conditions |
 | Who can reach the database | Compose networks |
 | What is counted as a request, under which name | Metrics middleware |
