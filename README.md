@@ -8,20 +8,26 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 
 ![High-level architecture of the Notes API](docs/High_level_architecture_diagram.png)
 
+The diagram shows the notes assistant as it will be in **version 1**: the model asks for read-only tools (`list_notes`, `get_note`, later `search_notes`), our code runs them through `NotesService`, and the result goes back to the model in a loop with limits. **Today (version 0)** the assistant is one call to the model without tools and does not see the notes; the tools and the loop are the next step. Details: [docs/agent.md](docs/agent.md).
+
 See [docs/architecture.md](docs/architecture.md) for the detailed description and the architectural decisions.
 
 ```
-Client ──▶ FastAPI app ──▶ handler ──▶ service ──▶ repository ──▶ cache ──▶ Redis
-                                                              └─────────▶ PostgreSQL (on a miss)
-              │
-              └── middleware: request id, one log line per request, request metrics
+Client ──▶ Nginx ──▶ FastAPI app ──▶ handler ──▶ NotesService ──▶ repository ──▶ cache ──▶ Redis
+                          │                                                └─────────▶ PostgreSQL (on a miss)
+                          │
+                          ├── handler ──▶ AgentService ──▶ LLM client ──HTTPS──▶ NVIDIA API (the model)
+                          │                    └── v1: read-only tools ──▶ NotesService
+                          │
+                          └── middleware: request id, one log line per request, request metrics
 ```
 
 | Layer            | Role                                                                                                                                               |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `handlers`     | HTTP only: routes, status codes, mapping domain errors to responses                                                                                |
-| `services`     | business rules: text validation, log events. Knows nothing about HTTP or SQL                                                                       |
+| `services`     | business rules: text validation, log events (`NotesService`); the assistant (`AgentService`). Knows nothing about HTTP or SQL                      |
 | `repositories` | storage behind an interface; the real one talks to PostgreSQL, and a cached one in front of it reads through Redis                                 |
+| `llm`          | the model client behind an interface (`LlmClientInterface`, `NemotronClient`); it turns the errors of the library into our own (`backend/app/llm/`)  |
 | `cache`        | the cache contract, the Redis implementation and the list of cache changes planned by a write (`backend/app/cache/`)                             |
 | `unit of work` | transaction boundary (`repositories/db/unit_of_work.py`): commit on success, rollback on error; a wrapper cleans the cache only after the commit |
 
@@ -30,8 +36,9 @@ Each layer depends on the next one only through an interface, so the tests repla
 ```
 backend/
   app/
-    handlers/          routes, error handlers, middleware
-    services/          NotesService (business rules)
+    handlers/          routes (notes, assistant, health), error handlers, middleware
+    services/          NotesService (business rules), AgentService (the assistant)
+    llm/               model client interface, NemotronClient, a stand-in for "no key"
     repositories/      repository interface, PostgreSQL implementation and the cached repository
     cache/             cache contract, Redis cache, list of planned changes, cache unit of work
     metrics/           metrics contract and the StatsD client
