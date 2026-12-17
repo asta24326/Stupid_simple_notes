@@ -37,6 +37,7 @@ def make_metrics_middleware(metrics: MetricsInterface):
 
         method = request.method if request.method in KNOWN_METHODS else "OTHER"
         name = f"http.{method}.{build_route_name(request)}"
+        # + endpoint name f"http.{method} + {api name}.{build_route_name(request)}"
 
         # 204 // 100 = 2 -> "2xx", 404 -> "4xx", 503 -> "5xx"
         metrics.increment(f"{name}.status.{response.status_code // 100}xx")
