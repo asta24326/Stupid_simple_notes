@@ -1,7 +1,7 @@
 import pytest
 
-from app.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWork
-from app.cache.invalidation_list import InvalidationList
+from app.repositories.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWork
+from app.repositories.cache.invalidation_list import InvalidationList
 from tests.fakes import FakeRedisCache, FakeUnitOfWork
 
 

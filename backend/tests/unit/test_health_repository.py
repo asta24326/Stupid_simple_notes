@@ -3,7 +3,7 @@ from typing import Self
 
 import psycopg
 
-from app.config import Settings
+from app.config.settings import Settings
 from app.repositories.db.health import is_database_available
 
 

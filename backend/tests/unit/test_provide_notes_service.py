@@ -2,7 +2,7 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from app import main
-from app.errors import DatabaseBusyError, DatabaseUnreachableError
+from app.domain.errors import DatabaseBusyError, DatabaseUnreachableError
 from tests.fakes import FakeConnection, FakeConnectionPool
 
 

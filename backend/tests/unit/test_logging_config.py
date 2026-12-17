@@ -3,8 +3,8 @@ from collections.abc import Iterator
 
 import pytest
 
-from app.logging_config import RequestIdFilter
-from app.request_context import request_id_var
+from app.observability.logging_config import RequestIdFilter
+from app.observability.request_context import request_id_var
 
 
 def test_filter_uses_dash_when_no_request_id_set() -> None:

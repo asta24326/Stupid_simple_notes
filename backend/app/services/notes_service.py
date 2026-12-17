@@ -1,16 +1,21 @@
 import logging
 
-from app.abstract_unit_of_work import AbstractUnitOfWork
-from app.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
-from app.metrics.metrics_interface import MetricsInterface
-from app.models.note import Note
+from app.config.constants import MAX_TEXT_LENGTH
+from app.domain.errors import EmptyTextError, NoteNotFoundError, TextTooLongError
+from app.domain.note import Note
+from app.observability.metrics.metrics_interface import MetricsInterface
+from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
+from app.services.models import (
+    CreateNoteCommand,
+    DeleteNoteCommand,
+    DeleteNotesCommand,
+    GetNoteQuery,
+    ListNotesQuery,
+    UpdateNoteCommand,
+)
 
 logger: logging.Logger = logging.getLogger(__name__)
-MAX_TEXT_LENGTH = 10000
-# Page size of the notes list: used when the client sends no limit, and the largest allowed value
-DEFAULT_PAGE_SIZE = 50
-MAX_PAGE_SIZE = 100
 
 
 class NotesService:
@@ -29,51 +34,51 @@ class NotesService:
         self._unit_of_work = unit_of_work
         self._metrics = metrics
 
-    def list_notes(self, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0) -> list[Note]:
-        """Show all notes, newest first"""
-        return self._repository.list_notes(limit, offset)
+    def list_notes(self, query: ListNotesQuery) -> list[Note]:
+        """Show one page of notes, newest first"""
+        return self._repository.list_notes(query.limit, query.offset)
 
-    def get_note(self, note_id: int) -> Note:
+    def get_note(self, query: GetNoteQuery) -> Note:
         """Show one note; NoteNotFoundError if it is missing."""
-        note = self._repository.get_note(note_id)
+        note = self._repository.get_note(query.note_id)
         if note is None:
-            raise NoteNotFoundError(f"Note {note_id} not found")
+            raise NoteNotFoundError(f"Note {query.note_id} not found")
         return note
 
-    def create_note(self, text: str) -> Note:
+    def create_note(self, command: CreateNoteCommand) -> Note:
         """Add a note after checking its text; the insert in one transaction"""
-        self._validate_text(text)
+        self._validate_text(command.text)
         with self._unit_of_work:
-            created_note = self._repository.create_note(text)
+            created_note = self._repository.create_note(command.text)
         logger.info("Note created id=%s", created_note.id)
         self._metrics.increment("notes.created")
         return created_note
 
-    def update_note(self, note_id: int, text: str) -> Note:
+    def update_note(self, command: UpdateNoteCommand) -> Note:
         """Change the text of an existing note; NoteNotFoundError if it doesn't exist"""
-        self._validate_text(text)
+        self._validate_text(command.text)
 
         with self._unit_of_work:
-            updated_note = self._repository.update_note(note_id, text)
+            updated_note = self._repository.update_note(command.note_id, command.text)
             if updated_note is None:
-                raise NoteNotFoundError(f"Note {note_id} not found")
-        logger.info("Note updated id=%s", note_id)
+                raise NoteNotFoundError(f"Note {command.note_id} not found")
+        logger.info("Note updated id=%s", command.note_id)
         self._metrics.increment("notes.updated")
         return updated_note
 
-    def delete_note(self, note_id: int) -> None:
+    def delete_note(self, command: DeleteNoteCommand) -> None:
         """Remove a note; NoteNotFoundError if it is missing"""
         with self._unit_of_work:
-            was_deleted = self._repository.delete_note(note_id)
+            was_deleted = self._repository.delete_note(command.note_id)
             if not was_deleted:
-                raise NoteNotFoundError(f"Note {note_id} not found")
-        logger.info("Note deleted id=%s", note_id)
+                raise NoteNotFoundError(f"Note {command.note_id} not found")
+        logger.info("Note deleted id=%s", command.note_id)
         self._metrics.increment("notes.deleted")
 
-    def delete_notes(self, notes_ids: list[int]) -> None:
+    def delete_notes(self, command: DeleteNotesCommand) -> None:
         """Delete several notes in one transaction: all of them or none; NoteNotFoundError if any is missing."""
         # set() drops repeated ids, sorted() makes the order (and the error message) stable
-        unique_ids = sorted(set(notes_ids))
+        unique_ids = sorted(set(command.note_ids))
 
         with self._unit_of_work:
             deleted_ids = self._repository.delete_notes(unique_ids)

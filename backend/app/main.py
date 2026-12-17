@@ -8,30 +8,30 @@ from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
-from app.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWork
-from app.cache.invalidation_list import InvalidationList
-from app.cache.redis_cache import RedisCache
-from app.config import Settings
-from app.errors import DatabaseBusyError, DatabaseUnreachableError
+from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.clients.llm.nemotron_client import NemotronClient
+from app.clients.llm.unconfigured_llm_client import UnconfiguredLlmClient
+from app.config.settings import Settings
+from app.domain.errors import DatabaseBusyError, DatabaseUnreachableError
 from app.handlers.agent_handler import get_agent_service
 from app.handlers.agent_handler import router as agent_router
 from app.handlers.errors import register_error_handlers
 from app.handlers.health_check_handler import healthcheck_database
 from app.handlers.health_check_handler import router as health_router
-from app.handlers.metrics_middleware import make_metrics_middleware
-from app.handlers.middleware import request_id_middleware
 from app.handlers.notes_handler import get_notes_service, router
-from app.llm.llm_client_interface import LlmClientInterface
-from app.llm.nemotron_client import NemotronClient
-from app.llm.unconfigured_llm_client import UnconfiguredLlmClient
-from app.logging_config import configure_logging
-from app.metrics.notes_total import report_notes_total_forever
-from app.metrics.statsd_metrics import StatsdMetrics
+from app.middleware.metrics import make_metrics_middleware
+from app.middleware.request_id import request_id_middleware
+from app.observability.logging_config import configure_logging
+from app.observability.metrics.statsd_metrics import StatsdMetrics
+from app.observability.sentry_setup import init_sentry
+from app.repositories.cache.cache_invalidation_unit_of_work import CacheInvalidationUnitOfWork
+from app.repositories.cache.invalidation_list import InvalidationList
+from app.repositories.cache.redis_cache import RedisCache
 from app.repositories.cached_notes_repository import CachedNotesRepository
 from app.repositories.db.health import is_database_available
 from app.repositories.db.notes_repository import DbNotesRepository
+from app.repositories.db.notes_total import report_notes_total_forever
 from app.repositories.db.unit_of_work import DbUnitOfWork
-from app.sentry_setup import init_sentry
 from app.services.agent_service import AgentService
 from app.services.notes_service import NotesService
 

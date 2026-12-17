@@ -1,6 +1,6 @@
 import sentry_sdk
 
-from app.sentry_setup import init_sentry, remove_private_data
+from app.observability.sentry_setup import init_sentry, remove_private_data
 
 
 def test_init_sentry_does_nothing_without_a_dsn(monkeypatch):

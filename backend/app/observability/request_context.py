@@ -1,9 +1,7 @@
-import re
 import uuid
 from contextvars import ContextVar
 
-# Letters, digits, "_" and "-", from 1 to 64 characters: nothing that could forge a loge line
-SAFE_REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+from app.config.constants import SAFE_REQUEST_ID_PATTERN
 
 # "-" is what logs show when no request is being handled (startup, background code)
 request_id_var = ContextVar("request_id", default="-")

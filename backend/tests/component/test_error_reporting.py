@@ -4,16 +4,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sentry_sdk.transport import Transport
 
-from app.errors import (
+from app.domain.errors import (
     DatabaseBusyError,
     DatabaseUnreachableError,
     EmptyTextError,
     NoteNotFoundError,
 )
 from app.handlers.errors import register_error_handlers
-from app.handlers.middleware import request_id_middleware
 from app.handlers.notes_handler import get_notes_service, router
-from app.sentry_setup import init_sentry
+from app.middleware.request_id import request_id_middleware
+from app.observability.sentry_setup import init_sentry
 
 # Built from two parts: a traceback shows the source lines around the error,
 # and the whole text written in one piece in this file could show up in an event by chance

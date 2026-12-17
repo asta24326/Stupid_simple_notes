@@ -1,9 +1,8 @@
 import logging.config
 from typing import Any
 
-from app.request_context import request_id_var
-
-LOG_FORMAT = "%(asctime)s %(levelname)s [request_id:%(request_id)s] %(name)s: %(message)s"
+from app.config.constants import LOG_FORMAT
+from app.observability.request_context import request_id_var
 
 
 class RequestIdFilter(logging.Filter):

@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.errors import DatabaseBusyError
+from app.domain.errors import DatabaseBusyError
 from app.handlers.errors import register_error_handlers
 from app.handlers.notes_handler import get_notes_service, router
 

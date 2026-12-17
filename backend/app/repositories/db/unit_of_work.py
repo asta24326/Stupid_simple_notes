@@ -1,6 +1,6 @@
 import psycopg
 
-from app.abstract_unit_of_work import AbstractUnitOfWork
+from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
 
 
 class DbUnitOfWork(AbstractUnitOfWork):

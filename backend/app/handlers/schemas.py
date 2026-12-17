@@ -1,13 +1,9 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints
+from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 
-# Upper limit of ids in one batch request, so one call cannot hold the database too long
-MAX_BATCH_SIZE = 100
-
-# Upper limit of a question: a model costs tokens, and a request holds a thread while it waits
-MAX_QUESTIONS_LENGTH = 500
+from app.config.constants import MAX_BATCH_SIZE, MAX_QUESTION_LENGTH
 
 
 class NoteRequest(BaseModel):
@@ -18,8 +14,6 @@ class NoteRequest(BaseModel):
 
 class NoteOut(BaseModel):
     """One note as the API shows it to clients."""
-
-    model_config = ConfigDict(from_attributes=True)
 
     id: int
     text: str
@@ -41,7 +35,7 @@ class BatchDeleteRequest(BaseModel):
 class AskRequest(BaseModel):
     """Body of POST /api/agent/ask: the question for the assistant."""
 
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTIONS_LENGTH)]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_LENGTH)]
 
 
 class AnswerOut(BaseModel):

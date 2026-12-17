@@ -1,6 +1,6 @@
 import logging
 
-from app.cache.invalidation_list import InvalidationList
+from app.repositories.cache.invalidation_list import InvalidationList
 from app.repositories.cached_notes_repository import CachedNotesRepository, _generate_note_key, _page_key
 from tests.fakes import FakeMetrics, FakeNotesRepository, FakeRedisCache
 

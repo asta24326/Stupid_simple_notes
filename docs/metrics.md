@@ -43,7 +43,7 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 
 In Graphite, counters are under `stats_counts.`, gauges under `stats.gauges.` and timers under `stats.timers.` (`median` is p50; `upper_95` and `upper_99` come from `percentThreshold` in `graphite/statsd-udp.js`).
 
-## The client (`backend/app/metrics/`)
+## The client (`backend/app/observability/metrics/`)
 
 `MetricsInterface` is the contract: `increment`, `timing`, `gauge`. `StatsdMetrics` implements it.
 
@@ -56,7 +56,7 @@ In Graphite, counters are under `stats_counts.`, gauges under `stats.gauges.` an
 
 ## Number of notes (gauge)
 
-`backend/app/metrics/notes_total.py` counts the notes that are not deleted (`count_notes` in `repositories/db/notes_count.py`) and sends the number as the gauge `notes.total`. It runs in a background thread started by the `lifespan` of `main.py`: it counts at once at startup, then once per `NOTES_COUNT_INTERVAL_SECONDS` (3600 by default).
+`backend/app/repositories/db/notes_total.py` counts the notes that are not deleted (`count_notes` in `repositories/db/notes_count.py`) and sends the number as the gauge `notes.total`. It runs in a background thread started by the `lifespan` of `main.py`: it counts at once at startup, then once per `NOTES_COUNT_INTERVAL_SECONDS` (3600 by default).
 
 | Decision | Why |
 |---|---|

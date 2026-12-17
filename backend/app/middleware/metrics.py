@@ -3,10 +3,8 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response
 
-from app.metrics.metrics_interface import MetricsInterface
-
-# the method comes from the client, so only these names may become part of a metric name
-KNOWN_METHODS = {"GET", "POST", "PUT", "DELETE"}
+from app.config.constants import KNOWN_METHODS
+from app.observability.metrics.metrics_interface import MetricsInterface
 
 
 def build_route_name(request: Request) -> str:

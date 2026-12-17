@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from app.models.note import Note
+from app.domain.note import Note
 
 
 class NotesRepositoryInterface(ABC):

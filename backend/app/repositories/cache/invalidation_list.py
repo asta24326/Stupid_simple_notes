@@ -1,4 +1,4 @@
-from app.cache.cache_interface import CacheInterface
+from app.repositories.cache.cache_interface import CacheInterface
 
 
 class InvalidationList:

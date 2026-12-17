@@ -2,8 +2,7 @@ import sentry_sdk
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.types import Event, Hint
 
-# Headers that are safe to keep in an error report; every other header is removed
-SAFE_HEADERS = {"user-agent", "content-type", "content-length", "x-request-id"}
+from app.config.constants import SAFE_HEADERS
 
 
 # Starts the Sentry SDK once, at application startup.

@@ -19,11 +19,11 @@ An agent is a model plus tools plus a loop: the model answers either with text o
 |---|---|---|
 | Handler | `handlers/agent_handler.py` | `POST /api/agent/ask`: validate the question, call the service, return `{"answer": ...}` |
 | Schemas | `handlers/schemas.py` | `AskRequest` (strip spaces, 1 to 500 characters), `AnswerOut` |
-| Service | `services/agent_service.py` | measure the call, count it, log the time; no HTTP knowledge |
-| Contract | `llm/llm_client_interface.py` | `ask_llm(question) -> str`; unlike cache and metrics it **raises**, because without an answer there is nothing to return |
-| Client | `llm/nemotron_client.py` | talks to the provider; turns every library error into `LlmTimeoutError` or `LlmUnavailableError` |
-| Stand-in | `llm/unconfigured_llm_client.py` | used when `NVIDIA_API_KEY` is empty: the app starts, the assistant answers `503` |
-| Errors | `errors.py`, `handlers/errors.py` | `LlmUnavailableError` → `503`, `LlmTimeoutError` → `504` |
+| Service | `services/agent_service.py` | takes `AskQuery`, returns `Answer`; measures the call, counts it, logs the time; no HTTP knowledge |
+| Contract | `clients/llm/llm_client_interface.py` | `ask_llm(question) -> str`; unlike cache and metrics it **raises**, because without an answer there is nothing to return |
+| Client | `clients/llm/nemotron_client.py` | talks to the provider; turns every library error into `LlmTimeoutError` or `LlmUnavailableError` |
+| Stand-in | `clients/llm/unconfigured_llm_client.py` | used when `NVIDIA_API_KEY` is empty: the app starts, the assistant answers `503` |
+| Errors | `domain/errors.py`, `handlers/errors.py` | `LlmUnavailableError` → `503`, `LlmTimeoutError` → `504` |
 
 Swapping the provider is a new class behind `LlmClientInterface` and a line in `main.py`; the service, the handler and the tests do not change. The first version used Gemini; it answered `503` ("high demand") on two of three test calls and was slower, so it was replaced.
 

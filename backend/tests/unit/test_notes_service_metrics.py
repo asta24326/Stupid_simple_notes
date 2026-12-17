@@ -1,6 +1,7 @@
 import pytest
 
-from app.errors import EmptyTextError, NoteNotFoundError
+from app.domain.errors import EmptyTextError, NoteNotFoundError
+from app.services.models import CreateNoteCommand, DeleteNoteCommand, DeleteNotesCommand, UpdateNoteCommand
 from app.services.notes_service import NotesService
 from tests.fakes import FakeMetrics, FakeNotesRepository, FakeUnitOfWork
 
@@ -9,7 +10,7 @@ def test_create_note_counts_a_created_note():
     metrics = FakeMetrics()
     service = NotesService(FakeNotesRepository(), FakeUnitOfWork(), metrics)
 
-    service.create_note("new")
+    service.create_note(CreateNoteCommand("new"))
 
     assert metrics.increments == ["notes.created"]
 
@@ -19,7 +20,7 @@ def test_create_note_counts_nothing_for_invalid_text():
     service = NotesService(FakeNotesRepository(), FakeUnitOfWork(), metrics)
 
     with pytest.raises(EmptyTextError):
-        service.create_note("")
+        service.create_note(CreateNoteCommand(""))
 
     assert metrics.increments == []
 
@@ -31,7 +32,7 @@ def test_create_note_counts_nothing_when_the_commit_fails():
     service = NotesService(FakeNotesRepository(), unit_of_work, metrics)
 
     with pytest.raises(RuntimeError):
-        service.create_note("lost")
+        service.create_note(CreateNoteCommand("lost"))
 
     assert metrics.increments == []
 
@@ -42,7 +43,7 @@ def test_update_note_counts_an_updated_note():
     metrics = FakeMetrics()
     service = NotesService(repository, FakeUnitOfWork(), metrics)
 
-    service.update_note(note.id, "new")
+    service.update_note(UpdateNoteCommand(note.id, "new"))
 
     assert metrics.increments == ["notes.updated"]
 
@@ -52,7 +53,7 @@ def test_update_note_counts_nothing_for_a_missing_note():
     service = NotesService(FakeNotesRepository(), FakeUnitOfWork(), metrics)
 
     with pytest.raises(NoteNotFoundError):
-        service.update_note(99, "new")
+        service.update_note(UpdateNoteCommand(99, "new"))
 
     assert metrics.increments == []
 
@@ -63,7 +64,7 @@ def test_delete_note_counts_a_deleted_note():
     metrics = FakeMetrics()
     service = NotesService(repository, FakeUnitOfWork(), metrics)
 
-    service.delete_note(note.id)
+    service.delete_note(DeleteNoteCommand(note.id))
 
     assert metrics.increments == ["notes.deleted"]
 
@@ -73,7 +74,7 @@ def test_delete_note_counts_nothing_for_a_missing_note():
     service = NotesService(FakeNotesRepository(), FakeUnitOfWork(), metrics)
 
     with pytest.raises(NoteNotFoundError):
-        service.delete_note(99)
+        service.delete_note(DeleteNoteCommand(99))
 
     assert metrics.increments == []
 
@@ -86,7 +87,7 @@ def test_delete_notes_counts_every_deleted_note_once():
     metrics = FakeMetrics()
     service = NotesService(repository, FakeUnitOfWork(), metrics)
 
-    service.delete_notes([first_note.id, second_note.id, first_note.id])
+    service.delete_notes(DeleteNotesCommand([first_note.id, second_note.id, first_note.id]))
 
     assert metrics.increments == ["notes.deleted", "notes.deleted"]
 
@@ -98,6 +99,6 @@ def test_delete_notes_counts_nothing_when_an_id_is_missing():
     service = NotesService(repository, FakeUnitOfWork(), metrics)
 
     with pytest.raises(NoteNotFoundError):
-        service.delete_notes([note.id, 99])
+        service.delete_notes(DeleteNotesCommand([note.id, 99]))
 
     assert metrics.increments == []
