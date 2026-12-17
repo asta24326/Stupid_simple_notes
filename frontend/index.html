@@ -22,31 +22,41 @@
     <div class="layout">
 
       <!-- Window 1: the notes -->
-      <section class="window">
+      <section class="window window-notes">
         <header class="window-title">
           <h2>Notes</h2>
-          <button id="new-note-btn" type="button">New note</button>
+          <button id="new-note-btn" type="button">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+            </svg>
+            New note
+          </button>
         </header>
         <div class="window-content notes-content">
           <aside class="sidebar">
             <ul id="notes-list"></ul>
-            <button id="load-more-btn" type="button" hidden>Load more</button>
           </aside>
 
           <main class="note-view">
             <div id="note-date"></div>
             <textarea id="note-text" placeholder="Start typing..."></textarea>
-            <div class="actions">
-              <button id="save-btn" type="button">Save</button>
-              <button id="delete-btn" type="button" hidden>Delete</button>
-            </div>
             <p id="error-message"></p>
           </main>
         </div>
+        <!-- The panel of actions at the bottom, at the same level as the question panel of the assistant -->
+        <footer class="window-footer">
+          <button id="load-more-btn" type="button" disabled>
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M12.2 7A5.2 5.2 0 1 1 10.7 3.3M12.2 1.5v3H9.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            </svg>
+            Load more
+          </button>
+          <button id="save-btn" type="button">Save</button>
+        </footer>
       </section>
 
       <!-- Window 2: the assistant, the same size as the notes window -->
-      <section class="window">
+      <section class="window window-agent">
         <header class="window-title">
           <h2>Assistant</h2>
         </header>

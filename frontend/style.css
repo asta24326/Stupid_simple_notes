@@ -1,17 +1,27 @@
 :root {
-  --bg: #faf9f5;
-  --page: #c9d3e0;
+  /* macOS look: the system font (SF Pro on a Mac), white sheet, light gray panels, yellow accent */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --bg: #ffffff;
+  --page: #d9d9de;
   --card: #ffffff;
-  --bg-sidebar: #f0eee6;
-  --bg-toolbar: #f0eee6;
-  --border: #e8e6dc;
-  --text: #141413;
-  --text-muted: #87867f;
-  --selected: #ebdbbc;
-  --hover: #e8e6dc;
-  --accent: #788c5d;
-  --error: #bf4d43;
-  --blue: #d97757;
+  --bg-sidebar: #f5f5f7;
+  --bg-toolbar: #f5f5f7;
+  --border: #d2d2d7;
+  --text: #1d1d1f;
+  --text-muted: #86868b;
+  --selected: #ffe589;
+  --hover: #ebebf0;
+  --accent: #f6cd45;
+  --on-accent: #1d1d1f;
+  --error: #ff3b30;
+  --blue: #f6cd45;
+  --yellow: #fdeb9a;
+  --green: #cdebbd;
+  --agent-bg: #f4f4f7;
+  --agent-border: #d8d8e2;
+  --notes-border: #a1a1a6;
+  --bubble-ai: #f9e58a;
+  --bubble-ai-border: #f5c842;
 }
 
 * {
@@ -20,7 +30,7 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font);
   background: var(--page);
   color: var(--text);
 }
@@ -42,41 +52,63 @@ button {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   padding: 10px 16px;
-  background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
+  background: var(--bg-toolbar);
 }
 
 .layout {
+  width: 100%;
+  max-width: 1700px;
+  align-self: center;
   display: flex;
   flex: 1;
   min-height: 0;
   gap: 24px;
   padding: 24px;
-  /* the windows take the whole free height of the page and stand in the middle by width */
-  align-items: stretch;
+  /* the windows stand in the middle of the page, by width and by height */
+  align-items: center;
   justify-content: center;
 }
 
 /* A window: a white rounded card on the darker page, with a shadow; both share the width equally
-   and the same height (the whole free height of the page, the layout stretches them) */
+   and the same height (set below) */
 .window {
-  flex: 1 1 0;
   min-width: 0;
-  max-width: 760px;
+  /* 1.5 times lower than the free height of the page (the page minus the top bar and the paddings),
+     but not lower than 420 px, so the panels always fit */
+  height: max(420px, calc((100vh - 100px) / 1.5));
   display: flex;
   flex-direction: column;
   background: var(--card);
-  border: 1px solid #aab6c8;
-  border-radius: 8px;
-  box-shadow: 0 10px 32px rgba(30, 41, 59, 0.22);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
   overflow: hidden;
+}
+
+/* The notes window is about 2.3 times wider than the assistant window */
+.window-notes {
+  flex: 7 1 0;
+  border-color: var(--notes-border);
+}
+
+.window-agent {
+  flex: 3 1 0;
+  background: var(--agent-bg);
+  border-color: var(--agent-border);
+}
+
+/* The assistant window has no bars: its title, chat and question field sit on one gray sheet */
+.window-agent .window-title {
+  background: transparent;
+  border-bottom: none;
 }
 
 .window-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 48px;
+  height: 64px; /* the same as the bottom panels, so the buttons have the same room above and below */
   padding: 0 16px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
@@ -84,9 +116,10 @@ button {
 
 .window-title h2 {
   margin: 0;
-  font-size: 14px;
+  font-family: var(--font);
+  font-size: 16px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .window-content {
@@ -96,28 +129,32 @@ button {
 }
 
 /* Toolbar button */
+/* The same outline design as "Load more": transparent, a black outline; size as in Save and Delete */
 #new-note-btn {
-  padding: 5px 14px;
-  background: var(--blue);
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  background: transparent;
+  color: var(--text);
+  border: 1.5px solid rgba(0, 0, 0, 0.5);
+  border-radius: 14px;
   font-weight: 600;
 }
 
 #new-note-btn:hover {
-  filter: brightness(0.92);
+  background: rgba(0, 0, 0, 0.07);
 }
 
 /* Page title in the middle of the toolbar */
 .site-title {
   grid-column: 2;
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font);
   font-size: 18px;
   font-weight: 700;
   text-align: center;
-  opacity: 0.5;
+  color: var(--text-muted);
 }
 
 /* Link to the repository, top right */
@@ -129,7 +166,7 @@ button {
   padding: 6px 14px;
   background: #000000;
   color: #ffffff;
-  border-radius: 8px;
+  border-radius: 14px;
   font-weight: 600;
   text-decoration: none;
 }
@@ -154,9 +191,48 @@ button {
 }
 
 .note-item {
-  padding: 8px 12px;
-  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 14px;
   cursor: pointer;
+}
+
+.note-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The Delete button of a note: a small trash icon on the right of the row,
+   visible only while the mouse is over the note (or the icon has the keyboard focus) */
+.note-delete {
+  flex-shrink: 0;
+  display: flex;
+  padding: 6px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.note-item:hover .note-delete,
+.note-delete:focus-visible {
+  opacity: 1;
+}
+
+/* A touch screen has no hover: there the icon is always visible */
+@media (hover: none) {
+  .note-delete {
+    opacity: 1;
+  }
+}
+
+.note-delete:hover {
+  color: #cb6964;
+  background: rgba(0, 0, 0, 0.07);
 }
 
 .note-item:hover {
@@ -211,22 +287,26 @@ button {
 }
 
 /* Row with Save and Delete */
-.actions {
+/* Bottom panels of both windows: the same height, so the two lines meet across the page */
+.window-footer {
   display: flex;
+  align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  height: 64px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
 }
 
 #save-btn {
   padding: 8px 18px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   border: none;
-  border-radius: 8px;
+  border-radius: 14px;
   font-weight: 600;
 }
 
-#save-btn:hover {
+#save-btn:hover:not(:disabled) {
   filter: brightness(0.95);
 }
 
@@ -242,19 +322,23 @@ button {
 }
 
 /* Load more button under the list */
+/* In the bottom panel of the notes window, on the left; Delete and Save are pushed to the right */
+/* Transparent with a black outline and a refresh icon */
 #load-more-btn {
-  width: calc(100% - 16px);
-  margin: 0 8px 8px;
-  padding: 8px;
-  background: var(--blue);
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  padding: 8px 18px;
+  background: transparent;
+  color: var(--text);
+  border: 1.5px solid rgba(0, 0, 0, 0.5);
+  border-radius: 14px;
   font-weight: 600;
 }
 
-#load-more-btn:hover {
-  filter: brightness(0.92);
+#load-more-btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.07);
 }
 
 #load-more-btn:disabled {
@@ -263,25 +347,6 @@ button {
 }
 
 /* Delete button, to the right of Save */
-#delete-btn {
-  padding: 8px 18px;
-  background: var(--error);
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  font-weight: 600;
-}
-
-#delete-btn:hover {
-  filter: brightness(0.95);
-}
-
-#delete-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-
 /* Confirmation window (a native <dialog> opened with showModal) */
 #confirm-dialog {
   padding: 20px 24px;
@@ -313,7 +378,7 @@ button {
   background: var(--bg-sidebar);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 14px;
 }
 
 #confirm-cancel-btn:hover {
@@ -325,7 +390,7 @@ button {
   background: var(--error);
   color: #ffffff;
   border: none;
-  border-radius: 8px;
+  border-radius: 14px;
   font-weight: 600;
 }
 
@@ -355,8 +420,8 @@ button {
 
 .message {
   max-width: 85%;
-  padding: 8px 12px;
-  border-radius: 12px;
+  padding: 10px 16px;
+  border-radius: 22px;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -388,18 +453,20 @@ button {
   }
 }
 
+/* Bubbles: the assistant yellow on the left, the user white on the right */
 .message.user {
   align-self: flex-end;
-  background: var(--selected);
+  background: #ffffff;
 }
 
 .message.assistant {
   align-self: flex-start;
-  background: var(--bg-sidebar);
+  color: var(--text);
+  background: var(--bubble-ai);
 }
 
 .message.waiting {
-  color: var(--text-muted);
+  color: #6b5a00;
   font-style: italic;
 }
 
@@ -412,27 +479,33 @@ button {
 
 .assistant-form {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
+  height: 64px;
+  padding: 0 16px;
 }
 
 #question-input {
   flex: 1;
-  padding: 8px 10px;
+  padding: 10px 16px;
   font: inherit;
   color: var(--text);
   background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: none;
+  outline: none;
+  border-radius: 22px;
+}
+
+#question-input:focus {
+  box-shadow: 0 0 0 2px var(--bubble-ai-border);
 }
 
 #ask-btn {
   padding: 8px 16px;
   background: var(--blue);
-  color: #ffffff;
+  color: var(--on-accent);
   border: none;
-  border-radius: 8px;
+  border-radius: 14px;
   font-weight: 600;
 }
 

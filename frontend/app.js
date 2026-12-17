@@ -9,7 +9,6 @@ const saveBtn = document.getElementById('save-btn');
 const newNoteBtn = document.getElementById('new-note-btn');
 const errorMessage = document.getElementById('error-message');
 const loadMoreBtn = document.getElementById('load-more-btn');
-const deleteBtn = document.getElementById('delete-btn');
 const confirmDialog = document.getElementById('confirm-dialog');
 const confirmText = document.getElementById('confirm-text');
 const confirmCancelBtn = document.getElementById('confirm-cancel-btn');
@@ -30,7 +29,19 @@ const PAGE_SIZE = 30;
 // The screen is always built from these variables.
 // ---------------------------------------------------------------
 let notes = [];
+// the text of the opened note as it is saved on the server ('' for a new note);
+// Save works only when the field differs from it, so it is gray until the user changes something
+let savedText = '';
 let selectedId = null;
+// id of the note the confirmation window asks about (a note can be deleted without opening it)
+let pendingDeleteId = null;
+
+// The trash icon of the Delete button in the list: static markup of ours, never the text of a note
+const TRASH_ICON =
+  '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">' +
+  '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9h6.6L12 4M6.5 6.5v4.5M9.5 6.5v4.5" ' +
+  'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>' +
+  '</svg>';
 let hasMore = false;
 
 /*
@@ -67,16 +78,14 @@ async function readError(response) {
 }
 
 /*
-  to change Save button state
-*/
+ * updateSaveButton
+ * Save is gray (disabled) until the user types something: while the field is empty,
+ * or still holds exactly the saved text of the opened note.
+ */
 function updateSaveButton() {
   const textInField = noteText.value;
 
-  if (textInField === '') {
-    saveBtn.disabled = true;
-  } else {
-    saveBtn.disabled = false;
-  }
+  saveBtn.disabled = textInField === '' || textInField === savedText;
 }
 
 /*
@@ -128,17 +137,29 @@ function renderList() {
     meta.className = 'note-meta';
     meta.textContent = parseDate(note.created_at).toLocaleDateString('en-GB');
 
-    item.append(title, meta);
+    const text = document.createElement('div');
+    text.className = 'note-text';
+    text.append(title, meta);
+
+    // the trash icon on the right: asks to delete this very note (stopPropagation: do not open it)
+    const deleteIcon = document.createElement('button');
+    deleteIcon.type = 'button';
+    deleteIcon.className = 'note-delete';
+    deleteIcon.title = 'Delete';
+    deleteIcon.setAttribute('aria-label', 'Delete note');
+    deleteIcon.innerHTML = TRASH_ICON;
+    deleteIcon.addEventListener('click', (event) => {
+      event.stopPropagation();
+      askToDelete(note.id);
+    });
+
+    item.append(text, deleteIcon);
     item.addEventListener('click', () => selectNote(note.id));
     notesList.append(item);
   }
 
-  // "Load more" is shown only while the server may have more notes
-  if (hasMore) {
-    loadMoreBtn.hidden = false;
-  } else {
-    loadMoreBtn.hidden = true;
-  }
+  // "Load more" is always on the screen; it is gray and disabled when the server has no more notes
+  loadMoreBtn.disabled = !hasMore;
 }
 
 /*
@@ -154,11 +175,11 @@ function selectNote(id) {
   if (!note) return;
 
   selectedId = id;
+  savedText = note.text;
   noteText.value = note.text;
   noteText.readOnly = false;
   noteDate.textContent = parseDate(note.created_at).toLocaleString('en-GB');
   saveBtn.hidden = false;
-  deleteBtn.hidden = false;
   updateSaveButton();
   clearError();
   renderList();
@@ -166,22 +187,36 @@ function selectNote(id) {
 
 /*
  * startNewNote
- * Action: the "New note" button (also runs once at startup).
+ * Action: the "New note" button.
  * Same scheme as selectNote: selectedId becomes null, the right side
  * turns into an empty editable field with the Save button, the list
  * is redrawn so nothing is highlighted.
  */
 function startNewNote() {
   selectedId = null;
+  savedText = '';
   noteText.value = '';
   noteText.readOnly = false;
   noteDate.textContent = '';
   saveBtn.hidden = false;
-  deleteBtn.hidden = true;
   updateSaveButton();
   clearError();
   renderList();
   noteText.focus();
+}
+
+/*
+ * openFirstNote
+ * The default screen: the first (newest) note of the list is opened.
+ * Used at startup and after a delete. Only when there are no notes at
+ * all, an empty new note is shown instead.
+ */
+function openFirstNote() {
+  if (notes.length > 0) {
+    selectNote(notes[0].id);
+  } else {
+    startNewNote();
+  }
 }
 
 /*
@@ -235,7 +270,7 @@ async function loadMore() {
   } catch (err) {
     showError(err.message);
   } finally {
-    loadMoreBtn.disabled = false;
+    loadMoreBtn.disabled = !hasMore;
   }
 }
 
@@ -295,15 +330,16 @@ async function saveNote() {
 
 /*
  * askToDelete
- * The Delete button: opens the confirmation window (a <dialog> shown
- * with showModal(): the rest of the page is blocked and dimmed, Esc
- * closes it). Nothing is deleted yet. The window names the note, so
- * the user sees what is about to disappear.
+ * The trash icon of a note in the list: opens the confirmation window (a
+ * <dialog> shown with showModal(): the rest of the page is blocked and
+ * dimmed, Esc closes it). Nothing is deleted yet. The window names the
+ * note, so the user sees what is about to disappear.
  */
-function askToDelete() {
-  const note = notes.find((n) => n.id === selectedId);
+function askToDelete(id) {
+  const note = notes.find((n) => n.id === id);
   if (!note) return;
 
+  pendingDeleteId = id;
   confirmText.textContent = 'Delete "' + getTitle(note.text) + '"?';
   confirmDialog.showModal();
 }
@@ -313,6 +349,7 @@ function askToDelete() {
  * The Cancel button of the window: just closes it.
  */
 function cancelDelete() {
+  pendingDeleteId = null;
   confirmDialog.close();
 }
 
@@ -321,8 +358,10 @@ function cancelDelete() {
  * The Delete button of the window: closes it and does the deletion.
  */
 function confirmDelete() {
+  const id = pendingDeleteId;
+  pendingDeleteId = null;
   confirmDialog.close();
-  deleteNote();
+  if (id !== null) deleteNote(id);
 }
 
 /*
@@ -330,30 +369,30 @@ function confirmDelete() {
  * Talks to the API: DELETE /api/notes/{id}, after the user confirmed
  * in the window. The answer is 204 without a body, so the body is not
  * read. The note is removed from the list on the spot (the offset for
- * "Load more" is the length of the list, so it stays right) and an
- * empty new note opens. An error (for example 404 when the note was
- * deleted elsewhere) is shown under the field.
+ * "Load more" is the length of the list, so it stays right). If the
+ * deleted note was the opened one, the first note of the list opens;
+ * otherwise the opened note stays. An error (for example 404 when the
+ * note was deleted elsewhere) is shown under the field.
  */
-async function deleteNote() {
-  if (selectedId === null) return;
-
+async function deleteNote(id) {
   clearError();
-  deleteBtn.disabled = true;
 
   try {
-    const response = await fetch('/api/notes/' + selectedId, { method: 'DELETE' });
+    const response = await fetch('/api/notes/' + id, { method: 'DELETE' });
 
     if (!response.ok) {
       showError(await readError(response));
       return;
     }
 
-    notes = notes.filter((n) => n.id !== selectedId);
-    startNewNote();
+    notes = notes.filter((n) => n.id !== id);
+    if (id === selectedId) {
+      openFirstNote();
+    } else {
+      renderList();
+    }
   } catch (err) {
     showError('Request failed: ' + err.message);
-  } finally {
-    deleteBtn.disabled = false;
   }
 }
 
@@ -432,12 +471,11 @@ async function askAssistant() {
 // addEventListener("click", fn) means "call fn when clicked"
 // (the function name goes without parentheses: we pass the function
 // itself, we do not call it now).
-// On start: load notes, then open an empty new note; if loading
+// On start: load notes, then open the first note; if loading
 // fails, show the error text under the field.
 // ---------------------------------------------------------------
 newNoteBtn.addEventListener('click', startNewNote);
 saveBtn.addEventListener('click', saveNote);
-deleteBtn.addEventListener('click', askToDelete);
 confirmCancelBtn.addEventListener('click', cancelDelete);
 confirmDeleteBtn.addEventListener('click', confirmDelete);
 loadMoreBtn.addEventListener('click', loadMore);
@@ -451,13 +489,14 @@ questionInput.addEventListener('keydown', (event) => {
 // The first message of the assistant: what it can do for now
 addMessage(
   'assistant intro',
-  'Hi! For now I am only a plain test request to the language model ' +
-    'nvidia/nemotron-3.5-lightning-30b-a3b (NVIDIA Nemotron 3.5 Lightning: 30 billion parameters, ' +
-    '3 billion of them work on each word, built for fast answers), and I cannot see your notes yet. ' +
-    'Search over the notes is in active development and will arrive within a couple of days. ' +
-    'You can already ask me anything else.',
+  'Hi!\n\n' +
+    'For now I am only a plain test request to the language model ' +
+    'nvidia/nemotron-3.5-lightning-30b-a3b (NVIDIA Nemotron 3.5 Lightning, built for fast answers), ' +
+    'and I cannot see your notes yet.\n\n' +
+    'Search over the notes is in active development and will arrive within a couple of days.\n\n' +
+    'But you can already ask me anything else.',
 );
 
 loadNotes()
-  .then(startNewNote)
+  .then(openFirstNote)
   .catch((err) => showError(err.message));
