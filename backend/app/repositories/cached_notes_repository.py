@@ -83,7 +83,9 @@ class CachedNotesRepository(NotesRepositoryInterface):
         """Return a page of notes from the cache; on a miss read it from the real repository and cache it."""
 
         # get current generation stored in cache
-        generation = self._cache.get(_PAGE_GENERATION_KEY) or "0"  # output 0, 1...
+        generation = self._cache.get(_PAGE_GENERATION_KEY)
+        if generation is None:
+            generation = "0"
 
         # generating key with current generation and check if it's stored in cache
         page_key = _page_key(generation, limit, offset)  # notes:v1:0:50:0
