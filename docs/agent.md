@@ -42,6 +42,18 @@ NVIDIA API Catalog, an OpenAI-compatible endpoint (`https://integrate.api.nvidia
 
 **Privacy.** The trial endpoint may use what is sent to it. Use demo notes only. The question and the answer are never written to the log, to metrics or to the error tracker (a test checks the log); only the length of the time, the status and the type of the library error are.
 
+## Protection from strangers
+
+The route is open to everyone who knows the address, so three things limit the damage:
+
+| Measure | Where | What it does |
+|---|---|---|
+| limit per visitor | `nginx/default.conf`, `limit_req_zone agent_ask` | about 6 questions per minute per IP address (a quick start of 4 more is allowed); more gets `429` and `{"detail": "Too many questions, try again in a minute"}`. Other routes are not limited |
+| cost of one question | `AskRequest`, `NemotronClient` | at most 500 characters in, 1024 tokens out, 20 seconds of waiting |
+| switch | `NVIDIA_API_KEY` | an empty key means the assistant answers `503` "not configured", the rest of the app works; the key is set on the server only for a demo |
+
+There are no logins and no sessions, so the visitor is the IP address; people behind one shared address share the limit. The provider has its own limit too (the free trial endpoint); when it is reached the assistant answers `503`. A daily ceiling for all visitors (a counter in Redis) is not built yet.
+
 ## Settings
 
 | Variable | Default | Meaning |
