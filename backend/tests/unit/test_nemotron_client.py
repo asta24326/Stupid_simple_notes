@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from openai import APITimeoutError, OpenAIError
 
@@ -54,7 +54,7 @@ def test_ask_llm_sends_the_question_to_the_configured_model_without_thinking():
 
 def test_ask_llm_turns_a_timeout_of_the_library_into_our_timeout_error():
     """The library error is hidden from the layers above; the original stays as the cause."""
-    library_error = APITimeoutError(request=httpx.Request("POST", "https://example.test"))
+    library_error = APITimeoutError(request=httpx2.Request("POST", "https://example.test"))
     client = make_client(FakeCompletions(error=library_error))
 
     with pytest.raises(LlmTimeoutError) as raised:
