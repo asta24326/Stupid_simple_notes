@@ -15,6 +15,7 @@ from app.config.settings import Settings
 from app.domain.errors import DatabaseBusyError, DatabaseUnreachableError
 from app.handlers.agent_handler import get_agent_service
 from app.handlers.agent_handler import router as agent_router
+from app.handlers.demo_handler import router as demo_router
 from app.handlers.errors import register_error_handlers
 from app.handlers.health_check_handler import healthcheck_database
 from app.handlers.health_check_handler import router as health_router
@@ -157,3 +158,7 @@ app.include_router(router)
 app.include_router(health_router)
 
 app.include_router(agent_router)
+
+# The route of controlled failures for the demo: only when it is switched on (see Settings)
+if settings.demo_endpoints_enabled:
+    app.include_router(demo_router)

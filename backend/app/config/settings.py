@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # A request to a model takes seconds: after this time we stop waiting and answer with an error
     llm_timeout_seconds: float = 20.0
 
+    # Demo for reviewers: when true, the route POST /api/demo/fail exists and raises one of our real errors
+    # on purpose, so the dashboard and the error tracker have something to show. Off everywhere else.
+    demo_endpoints_enabled: bool = False
+
     # Where to read variables from (.env one level up) and how to handle unknown keys:
     # extra="ignore" silently ignores variables not defined on Settings.
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")

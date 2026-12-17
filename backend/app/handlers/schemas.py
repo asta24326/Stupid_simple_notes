@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 
@@ -30,6 +30,12 @@ class BatchDeleteRequest(BaseModel):
     """Body of POST /api/notes/batch-delete: ids of the notes to delete in one transaction."""
 
     ids: list[PositiveInt] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
+
+
+class FailRequest(BaseModel):
+    """Body of POST /api/demo/fail: which error to raise on purpose."""
+
+    kind: Literal["unexpected", "database_busy", "database_unreachable", "model_timeout", "model_unavailable"]
 
 
 class AskRequest(BaseModel):
