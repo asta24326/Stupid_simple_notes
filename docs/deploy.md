@@ -21,7 +21,7 @@ The AWS parts were made in AWS CloudShell (a terminal in the browser with the `a
 | Ubuntu 24.04 LTS | long support; the image id is read from AWS at the moment of the launch |
 | one server, no load balancer | the cheapest thing that shows the whole stack |
 | HTTPS with a free name (DuckDNS) and **Caddy** | browsers call plain HTTP "not secure", which scares reviewers; a certificate needs a name, not a bare IP; Caddy gets the Let's Encrypt certificate and renews it by itself, so there is no cron job and no manual step |
-| branch `22-aws-deploy` as the deploy branch | the server takes a fixed snapshot of the code; updating is a push and a `git pull` |
+| branch `production` as the deploy branch | it is the default branch of the repository, so what the server runs is what a reader sees on GitHub; updating is a merge into `production` and a `git pull` on the server |
 
 ## What you need
 
@@ -95,7 +95,7 @@ On the server:
 
 ```bash
 cloud-init status --wait          # status: done (Docker is installed)
-git clone --branch 22-aws-deploy --single-branch \
+git clone --branch production --single-branch \
   https://github.com/asta24326/Stupid_simple_notes.git notes
 cd notes
 
@@ -181,8 +181,10 @@ Without a key the assistant answers `503 not configured`, and the rest of the ap
 read -rs -p "NVIDIA key: " K; echo
 printf 'NVIDIA_API_KEY=%s\nLLM_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b\n' "$K" >> .env
 unset K
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d app
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
+
+The same key is used for the embeddings of the search by meaning (see [agent.md](agent.md)): at this start the one-shot job `index-docs` embeds `README.md` and `docs/*.md`, and a background job of the app embeds the notes. Without a key both do nothing and the stack still starts.
 
 Protection from strangers is described in [agent.md](agent.md): Nginx allows about 6 questions per minute per IP address. Check that Nginx sees the real address of a visitor and that the limit works (from your computer):
 
@@ -265,12 +267,23 @@ To see what the reviewer sees, open the site on the server, press **Start demo**
 
 ## Update the running site
 
-Push to the deploy branch, then on the server:
+Merge into `production`, then on the server:
 
 ```bash
 cd notes
 git pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+The first start after a change of the database image or of a service also runs the one-shot jobs `migrate` and `index-docs` (they exit with 0 when they are done; see `docker compose ... ps -a`).
+
+**A server that was cloned from another branch** (the clone has `--single-branch`, so `git fetch` does not know `production`):
+
+```bash
+git remote set-branches --add origin production
+git fetch origin
+git checkout production
+git pull
 ```
 
 A change only in `frontend/` or `nginx/default.conf` needs no build: Nginx reads the folder `frontend/` directly (`git pull` is enough; for the Nginx config also `docker compose -f docker-compose.yml -f docker-compose.prod.yml restart nginx`).
