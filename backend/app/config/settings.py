@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # A request to a model takes seconds: after this time we stop waiting and answer with an error
     llm_timeout_seconds: float = 20.0
 
+    # Model that turns a text into an embedding (the search by meaning); it uses the same key as the assistant
+    embedding_model: str = "nvidia/nemotron-3.5-embed-1b"
+
+    # How often the background job looks for notes without an embedding (seconds)
+    notes_embedding_interval_seconds: float = 10.0
+
     # Demo for reviewers: when true, the route POST /api/demo/fail exists and raises one of our real errors
     # on purpose, so the dashboard and the error tracker have something to show. Off everywhere else.
     demo_endpoints_enabled: bool = False

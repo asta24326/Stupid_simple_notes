@@ -22,6 +22,27 @@ MAX_QUESTION_LENGTH = 500
 # Address of the model provider (OpenAI-compatible API of NVIDIA)
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
+# Length of an embedding (a list of numbers that stands for the meaning of a text). The database column
+# vector(1024) in the migration 0003 must have the same number
+EMBEDDING_DIMENSIONS = 1024
+
+# How many pieces of the documents and how many notes the assistant gets as context for one question
+DOC_CHUNKS_PER_QUESTION = 4
+NOTES_PER_QUESTION = 4
+
+# A found piece is used only if it is close enough in meaning (cosine distance: smaller is closer);
+# measured on real questions: a fitting piece is at 0.4 to 0.7, an unrelated one from 0.85 (distances of this
+# model are close together, so the limit sits in a narrow gap). A question about the project is vaguer,
+# so its limit is looser
+MAX_DOC_DISTANCE = 0.82
+MAX_NOTE_DISTANCE = 0.70
+
+# How many titles of the latest notes the assistant gets in the overview of the notes
+NOTES_OVERVIEW_SIZE = 10
+
+# A note can be long (up to MAX_TEXT_LENGTH); the model gets only the beginning, so one note cannot fill the context
+MAX_NOTE_CHARACTERS_IN_CONTEXT = 1500
+
 # Enough for an answer about notes; the model must not write endlessly
 MAX_ANSWER_TOKENS = 1024
 

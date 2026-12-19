@@ -2,8 +2,9 @@ services:
 
   ### ---- DB Service
   db:
-    #Version of postgres
-    image: postgres:16
+    # Postgres 16 with the extension pgvector (it stores embeddings and searches the nearest ones);
+    # the same data format as postgres:16, so an existing volume works
+    image: pgvector/pgvector:pg16
     environment: #in the first run device reads this env
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

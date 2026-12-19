@@ -32,3 +32,7 @@ class LlmUnavailableError(LlmError):
 
 class LlmTimeoutError(LlmError):
     """Raised when the model did not answer in time."""
+
+
+class SearchError(Exception):
+    """Raised when the search by meaning cannot be done (the database does not answer)."""
