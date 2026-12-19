@@ -9,14 +9,28 @@ from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 from app.handlers.agent_handler import get_agent_service, router
 from app.handlers.errors import register_error_handlers
 from app.services.agent_service import AgentService
-from tests.fakes import FakeLlmClient, FakeMetrics
+from tests.fakes import (
+    FakeDocChunksRepository,
+    FakeEmbeddingClient,
+    FakeLlmClient,
+    FakeMetrics,
+    FakeNoteEmbeddingsRepository,
+    FakeNotesOverviewRepository,
+)
 
 
 def make_test_client(llm_client: FakeLlmClient) -> TestClient:
     """Build an app with only the agent route and a fake model behind it."""
     app = FastAPI()
     register_error_handlers(app)
-    app.dependency_overrides[get_agent_service] = lambda: AgentService(llm_client, FakeMetrics())
+    app.dependency_overrides[get_agent_service] = lambda: AgentService(
+        llm_client,
+        FakeMetrics(),
+        FakeEmbeddingClient(),
+        FakeDocChunksRepository(),
+        FakeNoteEmbeddingsRepository(),
+        FakeNotesOverviewRepository(),
+    )
     app.include_router(router)
     return TestClient(app)
 

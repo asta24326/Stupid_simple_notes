@@ -10,5 +10,6 @@ class LlmClientInterface(ABC):
     """
 
     @abstractmethod
-    def ask_llm(self, question: str) -> str:
-        """Send the question to the model and return the text of its answer."""
+    def ask_llm(self, question: str, context: list[str] | None = None) -> str:
+        """Send the question to the model and return the text of its answer.
+        context: pieces of text found for the question (documents, notes); the model may use them."""

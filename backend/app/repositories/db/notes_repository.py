@@ -64,7 +64,8 @@ class DbNotesRepository(NotesRepositoryInterface):
         cursor = self._connection.cursor()
         try:
             cursor.execute(
-                "UPDATE notes SET text = %s WHERE id = %s AND deleted_at IS NULL RETURNING id, text, created_at",
+                "UPDATE notes SET text = %s, embedding = NULL WHERE id = %s AND deleted_at IS NULL "
+                "RETURNING id, text, created_at",
                 (text, note_id),
             )
             row = cursor.fetchone()

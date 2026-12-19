@@ -103,6 +103,36 @@ services:
     networks:
       - backend
 
+  # ----- Index service (one-shot: reads README.md and docs/*.md and builds the search index of the assistant)
+  index-docs:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: notes-app
+    command: ["python", "-m", "app.index_docs"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # an empty key: the job does nothing and exits normally (the stack still starts)
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nvidia/nemotron-3.5-embed-1b}
+      DOCS_DIRECTORY: /srv/project
+    volumes:
+      # the documents are not part of the image: the job reads them from the repository, read only
+      - ./README.md:/srv/project/README.md:ro
+      - ./docs:/srv/project/docs:ro
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # backend = the database; frontend = a normal network, the way out to the embedding model (like the app)
+    networks:
+      - backend
+      - frontend
+    mem_limit: 128m
+
   # ----- App service(FastAPI)
   app:
     build: 
@@ -136,6 +166,7 @@ services:
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nvidia/nemotron-3.5-embed-1b}
       # the route POST /api/demo/fail (errors on purpose for the demo). On, because Nginx never passes it to a
       # visitor and the app publishes no port: only the demo script inside the Compose network can call it.
       # (Without this variable the code keeps the route off.)
@@ -158,6 +189,11 @@ services:
       migrate:
         condition: service_completed_successfully
         # start only after migrate exited with code 0; if it failed, app never starts
+      index-docs:
+        condition: service_completed_successfully
+        # the search index of the documents is built before the assistant starts; a failure of the embedding
+        # model is not an error of this job (it exits with 0), so it never keeps the app from starting.
+        # It also lets "up --wait" treat the finished job as normal: a service nobody waits for is expected to run.
     networks:
       - frontend
       - backend

@@ -1,12 +1,19 @@
 from contextlib import contextmanager
 from datetime import datetime
 
+from app.clients.llm.embedding_client_interface import EmbeddingClientInterface
 from app.clients.llm.llm_client_interface import LlmClientInterface
-from app.domain.errors import LlmError
+from app.domain.errors import LlmError, SearchError
+from app.domain.found_text import FoundText
 from app.domain.note import Note
+from app.domain.note_text import NoteText
+from app.domain.notes_overview import NotesOverview
 from app.observability.metrics.metrics_interface import MetricsInterface
 from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
 from app.repositories.cache.cache_interface import CacheInterface
+from app.repositories.doc_chunks_repository_interface import DocChunksRepositoryInterface
+from app.repositories.note_embeddings_repository_interface import NoteEmbeddingsRepositoryInterface
+from app.repositories.notes_overview_repository_interface import NotesOverviewRepositoryInterface
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 
@@ -230,12 +237,126 @@ class FakeLlmClient(LlmClientInterface):
     def __init__(self, answer: str = "fake answer", error: LlmError | None = None) -> None:
         """Answer with the given text, or raise the given error if one is passed."""
         self.questions: list[str] = []
+        self.contexts: list[list[str] | None] = []
         self._answer = answer
         self._error = error
 
-    def ask_llm(self, question: str) -> str:
-        """Remember the question, then raise the prepared error or return the prepared answer."""
+    def ask_llm(self, question: str, context: list[str] | None = None) -> str:
+        """Remember the question and the context, then raise the prepared error or return the prepared answer."""
         self.questions.append(question)
+        self.contexts.append(context)
         if self._error is not None:
             raise self._error
         return self._answer
+
+
+class FakeEmbeddingClient(EmbeddingClientInterface):
+    """An embedding model for tests: no network. The vector of a text is [its length]: easy to check."""
+
+    def __init__(self, error: LlmError | None = None) -> None:
+        """Raise the given error on every call if one is passed."""
+        self.documents_calls: list[list[str]] = []
+        self.queries: list[str] = []
+        self._error = error
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """Remember the call, then raise the prepared error or return one vector per text."""
+        self.documents_calls.append(list(texts))
+        if self._error is not None:
+            raise self._error
+        return [[float(len(text))] for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        """Remember the question, then raise the prepared error or return its vector."""
+        self.queries.append(text)
+        if self._error is not None:
+            raise self._error
+        return [float(len(text))]
+
+
+class FakeDocChunksRepository(DocChunksRepositoryInterface):
+    """Pieces of documents in a dictionary instead of a database."""
+
+    def __init__(self, found: list[FoundText] | None = None, error: SearchError | None = None) -> None:
+        """found: what every search returns; error: raised by every search if one is passed."""
+        self.chunks: dict[tuple[str, int], tuple[str, str]] = {}  # (source, position) -> (content, hash)
+        self.searches: list[tuple[list[float], int]] = []
+        self._found = found or []
+        self._error = error
+
+    def get_hashes(self, source: str) -> dict[int, str]:
+        """Hashes of the stored pieces of the document."""
+        return {position: hash_ for (stored, position), (_, hash_) in self.chunks.items() if stored == source}
+
+    def save_chunk(self, source: str, position: int, content: str, content_hash: str, embedding: list[float]) -> None:
+        """Store (or replace) one piece."""
+        self.chunks[(source, position)] = (content, content_hash)
+
+    def delete_chunks_from(self, source: str, first_position: int) -> None:
+        """Forget the pieces of the document from this position on."""
+        for key in [key for key in self.chunks if key[0] == source and key[1] >= first_position]:
+            del self.chunks[key]
+
+    def delete_sources_except(self, sources: list[str]) -> None:
+        """Forget the pieces of all other documents."""
+        for key in [key for key in self.chunks if key[0] not in sources]:
+            del self.chunks[key]
+
+    def search(self, embedding: list[float], limit: int) -> list[FoundText]:
+        """Remember the search, then raise the prepared error or return the prepared pieces."""
+        self.searches.append((embedding, limit))
+        if self._error is not None:
+            raise self._error
+        return self._found[:limit]
+
+
+class FakeNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
+    """Notes waiting for embeddings, and the saved ones, in memory."""
+
+    def __init__(
+        self,
+        pending: list[NoteText] | None = None,
+        found: list[FoundText] | None = None,
+        error: SearchError | None = None,
+    ) -> None:
+        """pending: notes without an embedding; found: what every search returns; error: raised by every search."""
+        self.pending = list(pending or [])
+        self.saved: dict[int, list[float]] = {}
+        self.searches: list[tuple[list[float], int]] = []
+        self.changed_meanwhile: set[int] = set()
+        self._found = found or []
+        self._error = error
+
+    def list_pending(self, limit: int) -> list[NoteText]:
+        """The first waiting notes."""
+        return self.pending[:limit]
+
+    def save_embedding(self, note_id: int, text: str, embedding: list[float]) -> bool:
+        """Save the embedding and take the note out of the waiting list, unless it was changed meanwhile."""
+        if note_id in self.changed_meanwhile:
+            return False
+        self.saved[note_id] = embedding
+        self.pending = [note for note in self.pending if note.id != note_id]
+        return True
+
+    def search(self, embedding: list[float], limit: int) -> list[FoundText]:
+        """Remember the search, then raise the prepared error or return the prepared notes."""
+        self.searches.append((embedding, limit))
+        if self._error is not None:
+            raise self._error
+        return self._found[:limit]
+
+
+class FakeNotesOverviewRepository(NotesOverviewRepositoryInterface):
+    """The overview of the notes with prepared numbers; by default there are no notes."""
+
+    def __init__(self, overview: NotesOverview | None = None, error: SearchError | None = None) -> None:
+        """overview: what every call returns; error: raised by every call if one is passed."""
+        self._overview = overview or NotesOverview(total=0, latest=[])
+        self._error = error
+
+    def get_overview(self, limit: int) -> NotesOverview:
+        """Raise the prepared error or return the prepared overview (cut to the limit)."""
+        if self._error is not None:
+            raise self._error
+        return NotesOverview(total=self._overview.total, latest=self._overview.latest[:limit])

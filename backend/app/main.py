@@ -8,8 +8,11 @@ from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
+from app.clients.llm.embedding_client_interface import EmbeddingClientInterface
 from app.clients.llm.llm_client_interface import LlmClientInterface
 from app.clients.llm.nemotron_client import NemotronClient
+from app.clients.llm.nemotron_embedding_client import NemotronEmbeddingClient
+from app.clients.llm.unconfigured_embedding_client import UnconfiguredEmbeddingClient
 from app.clients.llm.unconfigured_llm_client import UnconfiguredLlmClient
 from app.config.settings import Settings
 from app.domain.errors import DatabaseBusyError, DatabaseUnreachableError
@@ -29,11 +32,15 @@ from app.repositories.cache.cache_invalidation_unit_of_work import CacheInvalida
 from app.repositories.cache.invalidation_list import InvalidationList
 from app.repositories.cache.redis_cache import RedisCache
 from app.repositories.cached_notes_repository import CachedNotesRepository
+from app.repositories.db.doc_chunks_repository import DbDocChunksRepository
 from app.repositories.db.health import is_database_available
+from app.repositories.db.note_embeddings_repository import DbNoteEmbeddingsRepository
+from app.repositories.db.notes_overview_repository import DbNotesOverviewRepository
 from app.repositories.db.notes_repository import DbNotesRepository
 from app.repositories.db.notes_total import report_notes_total_forever
 from app.repositories.db.unit_of_work import DbUnitOfWork
 from app.services.agent_service import AgentService
+from app.services.note_embedding_service import NoteEmbeddingService, embed_notes_forever
 from app.services.notes_service import NotesService
 
 settings = Settings()
@@ -79,12 +86,28 @@ if settings.nvidia_api_key:
     llm_client = NemotronClient(settings.nvidia_api_key, settings.llm_model, settings.llm_timeout_seconds)
 else:
     llm_client = UnconfiguredLlmClient()
-agent_service = AgentService(llm_client, metrics)
+embedding_client: EmbeddingClientInterface
+if settings.nvidia_api_key:
+    embedding_client = NemotronEmbeddingClient(
+        settings.nvidia_api_key, settings.embedding_model, settings.llm_timeout_seconds
+    )
+else:
+    embedding_client = UnconfiguredEmbeddingClient()
+note_embeddings = DbNoteEmbeddingsRepository(pool)
+agent_service = AgentService(
+    llm_client,
+    metrics,
+    embedding_client,
+    DbDocChunksRepository(pool),
+    note_embeddings,
+    DbNotesOverviewRepository(pool),
+)
+note_embedding_service = NoteEmbeddingService(embedding_client, note_embeddings, metrics)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Open the pool and start counting notes at startup; stop both at shutdown."""
+    """Open the pool, start counting and embedding notes at startup; stop them at shutdown."""
     pool.open()
     # register the counter with 0: the panel "Cache fallback" shows zeros, not "No data", while Redis is fine
     metrics.increment("cache.fallback", 0)
@@ -95,12 +118,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         daemon=True,
     )
     reporter.start()
+    # the job that gives embeddings to notes: only with a key, otherwise it would fail every round
+    embedder: threading.Thread | None = None
+    if settings.nvidia_api_key:
+        embedder = threading.Thread(
+            target=embed_notes_forever,
+            args=(note_embedding_service, settings.notes_embedding_interval_seconds, stop_reporting),
+            daemon=True,
+        )
+        embedder.start()
     try:
         yield
     finally:
-        # stop the reporter first: it uses the pool, which is closed right after
+        # stop the jobs first: they use the pool, which is closed right after
         stop_reporting.set()
         reporter.join()
+        if embedder is not None:
+            embedder.join()
         pool.close()
 
 

@@ -5,6 +5,7 @@ import pytest
 from openai import APITimeoutError, OpenAIError
 
 from app.clients.llm.nemotron_client import NemotronClient
+from app.clients.llm.prompts import SYSTEM_PROMPT
 from app.config.constants import MAX_ANSWER_TOKENS
 from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 
@@ -48,7 +49,10 @@ def test_ask_llm_sends_the_question_to_the_configured_model_without_thinking():
 
     (call,) = completions.calls
     assert call["model"] == "test-model"
-    assert call["messages"] == [{"role": "user", "content": "What is Docker?"}]
+    assert call["messages"] == [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": "CONTEXT: nothing was found for this question.\n\nQUESTION: What is Docker?"},
+    ]
     assert call["max_tokens"] == MAX_ANSWER_TOKENS
     assert call["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -82,3 +86,14 @@ def test_ask_llm_rejects_an_answer_without_text(content):
 
     with pytest.raises(LlmUnavailableError):
         client.ask_llm("Hi")
+
+
+def test_ask_llm_puts_the_found_context_before_the_question():
+    """The pieces go into the user message between marks, so the model can tell data from the question"""
+    completions = FakeCompletions()
+    client = make_client(completions)
+
+    client.ask_llm("What is Docker?", ["[README.md]\nDocker runs the stack"])
+
+    user_message = completions.calls[0]["messages"][1]["content"]
+    assert user_message == "CONTEXT:\n---\n[README.md]\nDocker runs the stack\n---\n\nQUESTION: What is Docker?"
