@@ -8,7 +8,7 @@ Source: https://github.com/asta24326/Stupid_simple_notes
 
 ![High-level architecture of the Notes API](docs/High_level_architecture_diagram.png)
 
-The diagram shows the notes assistant as it will be in **version 1**: the model asks for read-only tools (`list_notes`, `get_note`, later `search_notes`), our code runs them through `NotesService`, and the result goes back to the model in a loop with limits. **Today (version 0)** the assistant is one call to the model without tools and does not see the notes; the tools and the loop are the next step. Details: [docs/agent.md](docs/agent.md).
+The diagram shows the notes assistant as it will be in **version 1**: the model asks for read-only tools (`list_notes`, `get_note`, later `search_notes`), our code runs them through `NotesService`, and the result goes back to the model in a loop with limits. **Today** the assistant uses search by meaning (RAG): the app finds the pieces of the project documents and the notes that are close to the question (embeddings in PostgreSQL with pgvector) and gives them to the model as a context; the model has no tools yet, the tools and the loop are the next step. Details: [docs/agent.md](docs/agent.md).
 
 See [docs/architecture.md](docs/architecture.md) for the detailed description and the architectural decisions.
 
@@ -84,8 +84,8 @@ backend/
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command, locally or on one AWS server ([docs/deploy.md](docs/deploy.md))
-- 251 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
-- A notes assistant: `POST /api/agent/ask` sends a question to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
+- 282 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
+- A notes assistant with search by meaning (RAG): `POST /api/agent/ask` finds the project documents and the notes that are close in meaning to the question (embeddings in PostgreSQL with pgvector; notes are embedded by a background job) and sends the question with them to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; if the search fails, the question is still answered; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
 - A demo for reviewers (laptop and server): the button **Start demo** runs a few imitated users for two minutes (limited: one run at a time, a pause, a limit per day), the link **Dashboard** opens Grafana (on the server for viewing only), and a few errors are raised on purpose through our real error handlers; see [docs/deploy.md](docs/deploy.md)
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
 

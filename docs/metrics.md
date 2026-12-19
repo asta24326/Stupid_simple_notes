@@ -36,6 +36,8 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 | `cache.hit`, `cache.miss` | counter | `CachedNotesRepository` |
 | `cache.fallback` | counter | `RedisCache`, on every failed Redis command |
 | `agent.questions`, `agent.errors` | counter | `AgentService`: answered and failed questions of the assistant |
+| `agent.search_errors` | counter | `AgentService`: the search for the context failed (the question was still answered) |
+| `embeddings.notes`, `embeddings.errors` | counter | `NoteEmbeddingService`: notes that got an embedding, failed rounds of the background job |
 | `agent.duration` | timer | `AgentService`, time of a successful call to the model |
 | `notes.total` | gauge | notes counter (see below), at startup and then every `NOTES_COUNT_INTERVAL_SECONDS` |
 

@@ -153,7 +153,8 @@ app ──HTTP──► glitchtip ──► glitchtip-db     (only with the prof
 | `nginx` | `nginx:1.27` | the public entry: serves `frontend/`, forwards `/api/` to `app` with the client headers |
 | `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
 | `migrate` | `notes-app` (the same image) | runs `python -m app.repositories.db.migrate` and exits; its command replaces the default `CMD` |
-| `db` | `postgres:16` | data in the volume `pgdata`; healthy when `pg_isready` succeeds |
+| `index-docs` | `notes-app` (the same image) | runs `python -m app.index_docs` and exits: embeds `README.md` and `docs/*.md` for the assistant's search (needs `NVIDIA_API_KEY`; without it, or when the model fails, it exits with 0); `app` starts after it |
+| `db` | `pgvector/pgvector:pg16` | PostgreSQL 16 with the extension pgvector (embeddings and the search by meaning); the same data format as `postgres:16`; data in the volume `pgdata`; healthy when `pg_isready` succeeds |
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |
 | `graphite` | `graphiteapp/graphite-statsd:1.1.10-5` | StatsD and Graphite; retention and percentiles set by files in `graphite/`; data in `graphite_data` |
 | `grafana` | `grafana/grafana:11.4.0` | data source and dashboard provisioned from `grafana/`; published on `127.0.0.1:3000` |
