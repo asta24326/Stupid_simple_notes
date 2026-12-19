@@ -522,6 +522,35 @@ button {
   align-self: flex-start;
   color: var(--text);
   background: var(--bubble-ai);
+  /* the answer is HTML made from Markdown: paragraphs and lists give their own line breaks */
+  white-space: normal;
+}
+
+.message.assistant p {
+  margin: 0 0 0.5rem;
+}
+
+.message.assistant ul,
+.message.assistant ol {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.message.assistant li {
+  margin-bottom: 0.25rem;
+}
+
+.message.assistant code {
+  padding: 0.0625rem 0.3125rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: rgba(0, 0, 0, 0.07);
+  border-radius: 0.25rem;
+}
+
+/* no empty space under the last block of a bubble */
+.message.assistant > :last-child {
+  margin-bottom: 0;
 }
 
 .message.waiting {

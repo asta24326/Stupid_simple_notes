@@ -411,19 +411,123 @@ function updateAskButton() {
 }
 
 /*
+ * escapeHtml
+ * Makes a text safe to put into HTML: the characters that start a tag or an
+ * attribute become harmless text.
+ */
+function escapeHtml(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/*
+ * renderInline
+ * Escapes one line and turns the marks inside it into tags:
+ * `code`, **bold**, *italic*. The text is escaped FIRST, so whatever the model
+ * (or a note) contains can never become a tag of its own.
+ */
+function renderInline(text) {
+  return escapeHtml(text)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+}
+
+/*
+ * renderMarkdown
+ * A small Markdown for the answers of the assistant: paragraphs, "-" and "1."
+ * lists, headings (shown as bold text), **bold**, *italic*, `code`.
+ * No links and no images on purpose: that keeps it short and safe. Everything
+ * goes through escapeHtml first, so the result is safe for innerHTML.
+ */
+function renderMarkdown(text) {
+  const html = [];
+  let paragraph = [];
+  let list = null; // 'ul' or 'ol' while a list is open
+
+  const closeParagraph = () => {
+    if (paragraph.length > 0) {
+      html.push('<p>' + paragraph.map(renderInline).join('<br>') + '</p>');
+      paragraph = [];
+    }
+  };
+  const closeList = () => {
+    if (list !== null) {
+      html.push('</' + list + '>');
+      list = null;
+    }
+  };
+  const openList = (kind) => {
+    if (list !== kind) {
+      closeList();
+      html.push('<' + kind + '>');
+      list = kind;
+    }
+  };
+
+  for (const line of text.split('\n')) {
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+
+    if (bullet) {
+      closeParagraph();
+      openList('ul');
+      html.push('<li>' + renderInline(bullet[1]) + '</li>');
+    } else if (numbered) {
+      closeParagraph();
+      openList('ol');
+      html.push('<li>' + renderInline(numbered[1]) + '</li>');
+    } else if (heading) {
+      closeParagraph();
+      closeList();
+      html.push('<p><strong>' + renderInline(heading[1]) + '</strong></p>');
+    } else if (line.trim() === '') {
+      closeParagraph();
+      closeList();
+    } else {
+      closeList();
+      paragraph.push(line);
+    }
+  }
+  closeParagraph();
+  closeList();
+  return html.join('');
+}
+
+/*
  * addMessage
  * Adds one bubble to the chat and scrolls down to it. kind is "user",
- * "assistant" or "error" (it becomes a CSS class). textContent is used,
- * never innerHTML, so the text of the model is not treated as HTML.
+ * "assistant" or "error" (it becomes a CSS class). The text of the user and
+ * the errors are put in with textContent (plain text); the answers of the
+ * assistant go through renderMarkdown, which escapes the text first.
  * Returns the bubble, so "Thinking..." can be replaced by the answer.
  */
 function addMessage(kind, text) {
   const bubble = document.createElement('div');
   bubble.className = 'message ' + kind;
-  bubble.textContent = text;
+  setBubbleText(bubble, text);
   chat.append(bubble);
   chat.scrollTop = chat.scrollHeight;
   return bubble;
+}
+
+/*
+ * setBubbleText
+ * Puts a text into a bubble: Markdown for the answers of the assistant
+ * (but not for "Thinking..."), plain text for everything else.
+ */
+function setBubbleText(bubble, text) {
+  const isAnswer = bubble.classList.contains('assistant') && !bubble.classList.contains('waiting');
+  if (isAnswer) {
+    bubble.innerHTML = renderMarkdown(text);
+  } else {
+    bubble.textContent = text;
+  }
 }
 
 /*
@@ -460,7 +564,7 @@ async function askAssistant() {
 
     const data = await response.json();
     waiting.className = 'message assistant';
-    waiting.textContent = data.answer;
+    setBubbleText(waiting, data.answer);
   } catch (err) {
     waiting.className = 'message error';
     waiting.textContent = 'Request failed: ' + err.message;
@@ -652,11 +756,10 @@ questionInput.addEventListener('keydown', (event) => {
 addMessage(
   'assistant intro',
   'Hi!\n\n' +
-    'For now I am only a plain test request to the language model ' +
-    'nvidia/nemotron-3.5-lightning-30b-a3b (NVIDIA Nemotron 3.5 Lightning, built for fast answers), ' +
-    'and I cannot see your notes yet.\n\n' +
-    'Search over the notes is in active development and will arrive within a couple of days.\n\n' +
-    'But you can already ask me anything else.',
+    'I am the assistant of this app. I can tell you what it does and how it is built, ' +
+    'and I can **find your notes by meaning**, for example: "find my notes about travelling" ' +
+    'or "what did I write about Docker?".\n\n' +
+    'I cannot change notes, and I know nothing outside this app.',
 );
 
 pollDemo();
