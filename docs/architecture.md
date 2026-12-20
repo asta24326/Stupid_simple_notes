@@ -153,6 +153,7 @@ app ──HTTP──► glitchtip ──► glitchtip-db     (only with the prof
 | `nginx` | `nginx:1.27` | the public entry: serves `frontend/`, forwards `/api/` to `app` with the client headers |
 | `app` | `notes-app` (built from `backend/Dockerfile`) | the API; healthy when `GET /api/health` answers `200` |
 | `migrate` | `notes-app` (the same image) | runs `python -m app.repositories.db.migrate` and exits; its command replaces the default `CMD` |
+| `seed` | `notes-app` (the same image) | runs `python -m app.seed` and exits: with `SEED_NOTES_COUNT` above 0 it puts that many demo notes into an **empty** database (never into one that has notes), with creation times spread over 30 days; the texts come from `scripts/demo_notes*.py`, mounted as `/scripts`; `app` starts after it |
 | `index-docs` | `notes-app` (the same image) | runs `python -m app.index_docs` and exits: embeds `README.md` and `docs/*.md` for the assistant's search (needs `NVIDIA_API_KEY`; without it, or when the model fails, it exits with 0); `app` starts after it |
 | `db` | `pgvector/pgvector:pg16` | PostgreSQL 16 with the extension pgvector (embeddings and the search by meaning); the same data format as `postgres:16`; data in the volume `pgdata`; healthy when `pg_isready` succeeds |
 | `redis` | `redis:8.12-alpine` | the cache: at most 64 MB, least recently used keys are evicted when full (`allkeys-lru`), no snapshots on disk; healthy when `redis-cli ping` answers |

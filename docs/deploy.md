@@ -221,14 +221,20 @@ aws budgets create-budget --account-id $ACCOUNT \
 
 ## Demo data and imitated traffic
 
-The imitated users (`scripts/simulate_users.py`, Compose profile `demo`) create notes that look like the notes of a real person: a title and a paragraph or a list (texts in `scripts/demo_notes.py`), and add lines like "Update: done." to them. Their actions are 70% reads and 30% writes (create, change, delete). They talk to Nginx inside the Compose network, so the traffic never leaves the server and costs nothing extra: the price of the server does not depend on the number of requests.
+The imitated users (`scripts/simulate_users.py`, Compose profile `demo`) create notes that look like the notes of a real person: a title and a paragraph or a list (texts in `scripts/demo_notes.py`, 25 written by hand, and `scripts/demo_notes_more.py`, about 130 more), and add lines like "Update: done." to them. Their actions are 70% reads and 30% writes (create, change, delete). They talk to Nginx inside the Compose network, so the traffic never leaves the server and costs nothing extra: the price of the server does not depend on the number of requests.
 
-**Fill a fresh server with notes** (they stay; the note about a trip in 2025 is always among them, it is the example for the assistant):
+**Fill a fresh server with notes (the seeder).** The list shows 50 notes per page, so to show the button "Load more" the server needs more than 50: 140 is a good number (the set has about 160 texts; the note about a trip in 2025, the example for the assistant, is always among them). The job `seed` puts them into an **empty** database before the app starts, and does nothing when the database already has notes, so it is safe to leave it on. Put the number into `.env` of the server before the first start:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile demo run --rm simulator \
-  python -u /scripts/simulate_users.py --url http://nginx --seed 12
+echo 'SEED_NOTES_COUNT=140' >> .env
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
 ```
+
+On a server that is already running with an empty database, `docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -e SEED_NOTES_COUNT=140 seed` does the same. A database that already has notes (your own, or the notes of an earlier run) is skipped; to add the notes anyway: `... run --rm seed python -m app.seed --count 140 --always` (a second run repeats the texts, so the same note can appear twice). The dates of the notes are spread over the last 30 days.
+
+Every seeded note gets its embedding from the background job (16 notes every 10 seconds, so 140 notes take about 90 seconds), and only then the search by meaning finds it; the search by words works at once.
+
+(The older way, through the API with `scripts/simulate_users.py --seed 140`, still works and creates the notes with the time of now.)
 
 **Traffic for the Grafana dashboard, on demand and limited in time** (the terminal is busy for the given minutes; Ctrl+C stops it, and the users delete their notes at the end):
 

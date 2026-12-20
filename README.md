@@ -16,8 +16,8 @@ A notes service with an **AI agent** inside, built from scratch as a learning pr
 | **Architecture** | Handlers, services, repositories, domain; request objects between the layers; interfaces for the cache, metrics, model and embedding clients, so everything is tested with fakes; a test checks the direction of imports | [architecture.md](docs/architecture.md) |
 | **Observability** | StatsD, Graphite, Grafana dashboard (requests, latency percentiles, cache, errors, and for the assistant: questions, answer time, tool calls, steps, fallbacks, problems), error tracking with GlitchTip | [metrics.md](docs/metrics.md) |
 | **Deploy** | Docker Compose on AWS EC2, automatic HTTPS (Caddy, Let's Encrypt), Nginx with limits, Security Groups, a budget alert; the deploy branch is `production` | [deploy.md](docs/deploy.md) |
-| **Demo for reviewers** | The button **Start demo** runs imitated users and errors on purpose for two minutes, with a read-only Grafana, so a reviewer sees the system working without any setup | [demo.md](docs/demo.md) |
-| **Quality** | 320 unit and component tests without a network, CI on GitHub Actions (start of the whole stack, API tests), formatting and lint checks before a commit | [tests.md](docs/tests.md) |
+| **Demo for reviewers** | The button **Start demo** runs imitated users and errors on purpose for two minutes, with a read-only Grafana; a **seeder** fills an empty database with 140 realistic notes at the first start, so a reviewer sees the system working without any setup | [demo.md](docs/demo.md), [deploy.md](docs/deploy.md) |
+| **Quality** | 334 unit and component tests without a network, CI on GitHub Actions (start of the whole stack, API tests), formatting and lint checks before a commit | [tests.md](docs/tests.md) |
 
 ## Architecture
 
@@ -99,8 +99,9 @@ backend/
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command, locally or on one AWS server ([docs/deploy.md](docs/deploy.md))
-- 320 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
+- 334 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
 - A notes assistant that is an **agent** (see [docs/agent.md](docs/agent.md)): `POST /api/agent/ask` finds the pieces of the project documents that are close in meaning to the question (RAG: embeddings in PostgreSQL with pgvector), then runs a loop in which the model (NVIDIA Nemotron, free trial endpoint, behind a swappable client) asks for read-only tools (`search_notes`, `get_note`, `list_notes`) or offers a new note (`propose_note`, saved only by a click of the user); limits of steps, time and size stop the loop; a failed search falls back (to a search by words for the notes, to an answer without the documents); timeouts and provider failures become `504` and `503`; the question never reaches the log
+- A **seeder** for a new machine: with `SEED_NOTES_COUNT=140` in `.env` (or `make seed`) a one-shot job puts 140 realistic notes into an empty database before the app starts (never into a database that already has notes), so the list, the pagination and the assistant have something to show; see [docs/deploy.md](docs/deploy.md)
 - A demo for reviewers (laptop and server): the button **Start demo** runs a few imitated users for two minutes (limited: one run at a time, a pause, a limit per day), the link **Dashboard** opens Grafana (on the server for viewing only), and a few errors are raised on purpose through our real error handlers; see [docs/deploy.md](docs/deploy.md)
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
 
@@ -114,6 +115,8 @@ Requirements: Docker with Docker Compose.
 cp .env.example .env   # then set your own passwords
 docker compose up -d --build --wait
 ```
+
+**Demo notes on a new machine (the seeder).** An empty database has nothing to show. Put `SEED_NOTES_COUNT=140` into `.env` (or run `make seed`), and the one-shot job `seed` fills the **empty** database with 140 realistic notes (dates spread over 30 days; enough for the button "Load more") before the app starts. A database that already has notes is never touched, so the setting can stay on: a second start adds nothing. The notes then get their embeddings from the background job, and the assistant can find them. Without the setting the job does nothing.
 
 The app is at http://localhost (Nginx, port 80), Grafana at http://127.0.0.1:3000 (user `admin`). Stop it with `docker compose down`; add `-v` only if you also want to delete the database data.
 
