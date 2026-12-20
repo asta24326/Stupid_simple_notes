@@ -176,13 +176,16 @@ class FakeMetrics(MetricsInterface):
     def __init__(self) -> None:
         """Start with nothing reported."""
         self.increments: list[str] = []
+        self.registered: list[str] = []
         self.timings: dict[str, float] = {}
         self.gauges: dict[str, float] = {}
 
     def increment(self, name: str, count: int = 1) -> None:
-        # a zero only registers the name: it is not an event, so it is not remembered
+        # a zero only registers the name: it is not an event, so it is not in increments
         if count:
             self.increments.append(name)
+        else:
+            self.registered.append(name)
 
     def timing(self, name: str, milliseconds: float) -> None:
         self.timings[name] = milliseconds

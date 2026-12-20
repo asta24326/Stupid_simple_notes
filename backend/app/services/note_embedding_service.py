@@ -26,6 +26,11 @@ class NoteEmbeddingService:
         self._repository = repository
         self._metrics = metrics
 
+    def register_metrics(self) -> None:
+        """Register the counters with 0 at the start, so the panel of the background job shows zeros, not "No data"."""
+        self._metrics.increment("embeddings.notes", 0)
+        self._metrics.increment("embeddings.errors", 0)
+
     def count_failure(self) -> None:
         """Count one failed round (the loop calls it, because only the service holds the metrics)."""
         self._metrics.increment("embeddings.errors")

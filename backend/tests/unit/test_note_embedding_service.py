@@ -86,3 +86,12 @@ def test_the_loop_does_nothing_when_it_is_stopped_at_once(already_stopped):
     embed_notes_forever(service, 10, stop)
 
     assert repository.saved == {}
+
+
+def test_register_metrics_sends_a_zero_for_both_counters():
+    """The panel of the job shows zeros before the first note is embedded"""
+    service, _, metrics = make_service([])
+
+    service.register_metrics()
+
+    assert metrics.registered == ["embeddings.notes", "embeddings.errors"]

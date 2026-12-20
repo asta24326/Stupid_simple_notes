@@ -248,3 +248,49 @@ def test_ask_answers_without_documents_when_their_search_fails(embedding_client,
     assert llm_client.calls[0][1].content == "Hi"
     assert "agent.search_errors" in metrics.increments
     assert "agent.questions" in metrics.increments
+
+
+@pytest.mark.parametrize(
+    ("replies", "reason"),
+    [
+        ([asks_for(call("c", "list_notes", {}))], "steps"),
+        ([asks_for(call("c", "list_notes", {})), ChatReply(text="never reached")], "time"),
+    ],
+)
+def test_ask_counts_an_answer_that_was_cut_by_a_limit(monkeypatch, replies, reason):
+    """A cut answer is still "answered", so it gets its own counter: it is how a degradation becomes visible"""
+    if reason == "time":
+        monkeypatch.setattr(agent_service_module, "AGENT_TIME_BUDGET_SECONDS", 0.0)
+    metrics = FakeMetrics()
+
+    make_service(FakeLlmClient(replies=replies), metrics).ask(AskQuery("loop"))
+
+    assert "agent.limit_reached" in metrics.increments
+
+
+def test_ask_does_not_count_a_normal_answer_as_cut():
+    """An answer that ended by itself is not a limit"""
+    metrics = FakeMetrics()
+
+    make_service(FakeLlmClient(answer="fine"), metrics).ask(AskQuery("Hi"))
+
+    assert "agent.limit_reached" not in metrics.increments
+
+
+def test_register_metrics_sends_a_zero_for_every_counter_of_the_assistant_including_the_tools():
+    """A counter that has not happened yet must exist, so its panel shows zeros"""
+    metrics = FakeMetrics()
+
+    make_service(FakeLlmClient(), metrics).register_metrics()
+
+    assert metrics.increments == []
+    assert {
+        "agent.errors",
+        "agent.search_errors",
+        "agent.search_fallbacks",
+        "agent.tool_errors",
+        "agent.limit_reached",
+        "agent.tool.unknown",
+        "agent.tool.search_notes",
+        "agent.tool.propose_note",
+    } <= set(metrics.registered)

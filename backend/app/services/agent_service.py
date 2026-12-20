@@ -45,6 +45,24 @@ class AgentService:
         self._doc_chunks = doc_chunks
         self._tools = tools
 
+    def register_metrics(self) -> None:
+        """Register the counters of the assistant with 0 at the start. A counter is created in Graphite by its first
+        event, so a panel of a counter that has not happened yet (a failure, a fallback) would say "No data";
+        with the zero it shows a line of zeros."""
+        names = [
+            "agent.questions",
+            "agent.errors",
+            "agent.steps",
+            "agent.search_errors",
+            "agent.search_fallbacks",
+            "agent.tool_errors",
+            "agent.limit_reached",
+            "agent.tool.unknown",
+            *[f"agent.tool.{spec.name}" for spec in self._tools.specs()],
+        ]
+        for name in names:
+            self._metrics.increment(name, 0)
+
     def ask(self, query: AskQuery) -> Answer:
         """Run the loop and return the answer; the errors of the model go up unchanged."""
         started_at = time.monotonic()
@@ -81,6 +99,10 @@ class AgentService:
         except LlmError:
             self._metrics.increment("agent.errors")
             raise
+
+        if text in (LIMIT_REACHED_TEXT, TIME_LIMIT_TEXT):
+            # the question is answered, but cut: this is a degradation that "answered" does not show
+            self._metrics.increment("agent.limit_reached")
 
         duration_ms = (time.monotonic() - started_at) * 1000
         self._metrics.increment("agent.questions")

@@ -106,6 +106,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool.open()
     # register the counter with 0: the panel "Cache fallback" shows zeros, not "No data", while Redis is fine
     metrics.increment("cache.fallback", 0)
+    agent_service.register_metrics()
+    note_embedding_service.register_metrics()
     stop_reporting = threading.Event()
     reporter = threading.Thread(
         target=report_notes_total_forever,
