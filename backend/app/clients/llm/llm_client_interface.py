@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
 
+from app.domain.chat import ChatMessage, ChatReply, ToolSpec
+
 
 class LlmClientInterface(ABC):
     """Contract of a language model client.
@@ -10,6 +12,6 @@ class LlmClientInterface(ABC):
     """
 
     @abstractmethod
-    def ask_llm(self, question: str, context: list[str] | None = None) -> str:
-        """Send the question to the model and return the text of its answer.
-        context: pieces of text found for the question (documents, notes); the model may use them."""
+    def chat(self, messages: list[ChatMessage], tools: list[ToolSpec]) -> ChatReply:
+        """Send the conversation and the tools the model may ask for; get one step back:
+        a text (the model is done) or tool calls (our code runs them and sends the results in the next call)."""
