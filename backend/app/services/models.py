@@ -56,6 +56,8 @@ class AskQuery:
 
 @dataclass(frozen=True)
 class Answer:
-    """The answer of the assistant."""
+    """The answer of the assistant. proposed_note: a text of a note that the assistant offers to save;
+    nothing is stored until the user confirms it."""
 
     text: str
+    proposed_note: str | None = None

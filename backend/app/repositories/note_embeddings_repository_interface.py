@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from app.domain.found_text import FoundText
+from app.domain.note_match import NoteMatch
 from app.domain.note_text import NoteText
 
 
@@ -21,6 +21,6 @@ class NoteEmbeddingsRepositoryInterface(ABC):
         False when the note was changed or deleted in the meantime (the next round embeds the new text)."""
 
     @abstractmethod
-    def search(self, embedding: list[float], limit: int) -> list[FoundText]:
+    def search(self, embedding: list[float], limit: int) -> list[NoteMatch]:
         """Alive notes with the closest meaning to the embedding, the closest first.
         Raises SearchError when the database cannot answer."""

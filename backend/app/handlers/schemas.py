@@ -45,6 +45,8 @@ class AskRequest(BaseModel):
 
 
 class AnswerOut(BaseModel):
-    """The answer of the assistant."""
+    """The answer of the assistant. proposed_note is set when the assistant offers to save a note:
+    the browser shows it with a button and creates the note (POST /api/notes) only if the user presses it."""
 
     answer: str
+    proposed_note: str | None = None

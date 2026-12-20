@@ -13,4 +13,4 @@ def note_to_out(note: Note) -> NoteOut:
 
 def answer_to_out(answer: Answer) -> AnswerOut:
     """The answer of the assistant as the API shows it."""
-    return AnswerOut(answer=answer.text)
+    return AnswerOut(answer=answer.text, proposed_note=answer.proposed_note)

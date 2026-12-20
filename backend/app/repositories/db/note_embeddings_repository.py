@@ -4,7 +4,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from app.domain.errors import SearchError
-from app.domain.found_text import FoundText
+from app.domain.note_match import NoteMatch
 from app.domain.note_text import NoteText
 from app.repositories.db.vectors import to_vector_literal
 from app.repositories.note_embeddings_repository_interface import NoteEmbeddingsRepositoryInterface
@@ -37,7 +37,7 @@ class DbNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
             )
             return cursor.rowcount == 1
 
-    def search(self, embedding: list[float], limit: int) -> list[FoundText]:
+    def search(self, embedding: list[float], limit: int) -> list[NoteMatch]:
         try:
             with self._pool.connection() as connection:
                 vector = to_vector_literal(embedding)
@@ -52,8 +52,7 @@ class DbNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
                     (vector, limit),
                 )
                 return [
-                    FoundText(source=f"note #{note_id}", content=text, distance=distance)
-                    for note_id, text, distance in rows.fetchall()
+                    NoteMatch(id=note_id, text=text, distance=distance) for note_id, text, distance in rows.fetchall()
                 ]
         except psycopg.Error as error:
             logger.warning("Search in the notes failed: %s", error)

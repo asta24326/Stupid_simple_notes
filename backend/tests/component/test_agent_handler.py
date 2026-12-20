@@ -5,31 +5,30 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config.constants import MAX_QUESTION_LENGTH
+from app.domain.chat import ChatReply, ToolCall
 from app.domain.errors import LlmTimeoutError, LlmUnavailableError
 from app.handlers.agent_handler import get_agent_service, router
 from app.handlers.errors import register_error_handlers
 from app.services.agent_service import AgentService
+from app.services.agent_tools import AgentTools
 from tests.fakes import (
     FakeDocChunksRepository,
     FakeEmbeddingClient,
     FakeLlmClient,
     FakeMetrics,
     FakeNoteEmbeddingsRepository,
-    FakeNotesOverviewRepository,
+    FakeNotesReaderRepository,
 )
 
 
 def make_test_client(llm_client: FakeLlmClient) -> TestClient:
     """Build an app with only the agent route and a fake model behind it."""
+    embedding_client = FakeEmbeddingClient()
+    tools = AgentTools(embedding_client, FakeNoteEmbeddingsRepository(), FakeNotesReaderRepository())
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_agent_service] = lambda: AgentService(
-        llm_client,
-        FakeMetrics(),
-        FakeEmbeddingClient(),
-        FakeDocChunksRepository(),
-        FakeNoteEmbeddingsRepository(),
-        FakeNotesOverviewRepository(),
+        llm_client, FakeMetrics(), embedding_client, FakeDocChunksRepository(), tools
     )
     app.include_router(router)
     return TestClient(app)
@@ -43,7 +42,7 @@ def test_ask_gives_200_and_the_answer_of_the_model():
     response = test_client.post("/api/agent/ask", json={"question": "What is Docker?"})
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "Docker is a container platform"}
+    assert response.json() == {"answer": "Docker is a container platform", "proposed_note": None}
     assert llm_client.questions == ["What is Docker?"]
 
 
@@ -130,3 +129,17 @@ def test_real_app_without_a_key_answers_503_not_configured():
     response = TestClient(app).post("/api/agent/ask", json={"question": "Hi"})
 
     assert response.status_code == 503
+
+
+def test_ask_shows_a_proposed_note_in_the_answer():
+    """The answer carries the text that the assistant offers to save; the handler stores nothing"""
+    llm_client = FakeLlmClient(
+        replies=[
+            ChatReply(tool_calls=[ToolCall(id="c", name="propose_note", arguments='{"text": "Buy flowers"}')]),
+            ChatReply(text="I propose this note"),
+        ]
+    )
+
+    response = make_test_client(llm_client).post("/api/agent/ask", json={"question": "save a note: buy flowers"})
+
+    assert response.json() == {"answer": "I propose this note", "proposed_note": "Buy flowers"}

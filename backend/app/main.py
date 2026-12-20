@@ -35,11 +35,12 @@ from app.repositories.cached_notes_repository import CachedNotesRepository
 from app.repositories.db.doc_chunks_repository import DbDocChunksRepository
 from app.repositories.db.health import is_database_available
 from app.repositories.db.note_embeddings_repository import DbNoteEmbeddingsRepository
-from app.repositories.db.notes_overview_repository import DbNotesOverviewRepository
+from app.repositories.db.notes_reader_repository import DbNotesReaderRepository
 from app.repositories.db.notes_repository import DbNotesRepository
 from app.repositories.db.notes_total import report_notes_total_forever
 from app.repositories.db.unit_of_work import DbUnitOfWork
 from app.services.agent_service import AgentService
+from app.services.agent_tools import AgentTools
 from app.services.note_embedding_service import NoteEmbeddingService, embed_notes_forever
 from app.services.notes_service import NotesService
 
@@ -94,14 +95,8 @@ if settings.nvidia_api_key:
 else:
     embedding_client = UnconfiguredEmbeddingClient()
 note_embeddings = DbNoteEmbeddingsRepository(pool)
-agent_service = AgentService(
-    llm_client,
-    metrics,
-    embedding_client,
-    DbDocChunksRepository(pool),
-    note_embeddings,
-    DbNotesOverviewRepository(pool),
-)
+agent_tools = AgentTools(embedding_client, note_embeddings, DbNotesReaderRepository(pool))
+agent_service = AgentService(llm_client, metrics, embedding_client, DbDocChunksRepository(pool), agent_tools)
 note_embedding_service = NoteEmbeddingService(embedding_client, note_embeddings, metrics)
 
 

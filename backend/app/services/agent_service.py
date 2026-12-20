@@ -3,26 +3,32 @@ import time
 
 from app.clients.llm.embedding_client_interface import EmbeddingClientInterface
 from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.clients.llm.prompts import SYSTEM_PROMPT, build_user_message
 from app.config.constants import (
+    AGENT_TIME_BUDGET_SECONDS,
     DOC_CHUNKS_PER_QUESTION,
+    MAX_AGENT_STEPS,
     MAX_DOC_DISTANCE,
-    MAX_NOTE_CHARACTERS_IN_CONTEXT,
-    MAX_NOTE_DISTANCE,
-    NOTES_OVERVIEW_SIZE,
-    NOTES_PER_QUESTION,
+    MAX_TOOL_CALLS_PER_STEP,
 )
+from app.domain.chat import ChatMessage, ToolCall
 from app.domain.errors import LlmError, SearchError
 from app.observability.metrics.metrics_interface import MetricsInterface
 from app.repositories.doc_chunks_repository_interface import DocChunksRepositoryInterface
-from app.repositories.note_embeddings_repository_interface import NoteEmbeddingsRepositoryInterface
-from app.repositories.notes_overview_repository_interface import NotesOverviewRepositoryInterface
+from app.services.agent_tools import AgentTools, ToolOutcome
 from app.services.models import Answer, AskQuery
 
 logger: logging.Logger = logging.getLogger(__name__)
 
+LIMIT_REACHED_TEXT = "I could not finish this in the allowed number of steps. Please ask a shorter or simpler question."
+TIME_LIMIT_TEXT = "The model answers slowly now, so I could not finish in time. Please try again in a minute."
+
 
 class AgentService:
-    """Answers a question with the help of a language model. Knows nothing about HTTP."""
+    """Answers a question with the help of a language model that may ask for tools. Knows nothing about HTTP.
+
+    The loop: ask the model; if it asks for tools, run them (our code decides what is run) and ask again with the
+    results; stop when the model answers with a text, or when a limit is reached (steps, time)."""
 
     def __init__(
         self,
@@ -30,79 +36,79 @@ class AgentService:
         metrics: MetricsInterface,
         embedding_client: EmbeddingClientInterface,
         doc_chunks: DocChunksRepositoryInterface,
-        note_embeddings: NoteEmbeddingsRepositoryInterface,
-        notes_overview: NotesOverviewRepositoryInterface,
+        tools: AgentTools,
     ) -> None:
-        """Take the model client, the metrics and the search tools from outside (dependency injection)."""
+        """Take the model client, the metrics, the search of the documents and the tools (dependency injection)."""
         self._llm_client = llm_client
         self._metrics = metrics
         self._embedding_client = embedding_client
         self._doc_chunks = doc_chunks
-        self._note_embeddings = note_embeddings
-        self._notes_overview = notes_overview
-
-    def _overview_of_notes(self) -> list[str]:
-        """The overview of all notes as one piece of context: the search cannot answer "what notes do I have?"
-        (such a question is close in meaning to no note), so the model gets the count and the latest titles."""
-        try:
-            overview = self._notes_overview.get_overview(NOTES_OVERVIEW_SIZE)
-        except SearchError as error:
-            self._count_search_failure(error)
-            return []
-        if overview.total == 0:
-            return []
-        titles = "\n".join(f"#{note_id}: {title}" for note_id, title in overview.latest)
-        return [f"[notes overview]\n{overview.total} notes in total. The latest ones (id: title):\n{titles}"]
-
-    def _find_context(self, question: str) -> list[str]:
-        """Pieces of the project documents and notes that are close in meaning to the question.
-        The search is a help, not a requirement: if a part of it fails, the model answers with what was found
-        (like the cache that falls back to the database), and the failure is counted."""
-        context = self._overview_of_notes()
-        try:
-            embedding = self._embedding_client.embed_query(question)
-        except LlmError as error:
-            self._count_search_failure(error)
-            return context
-
-        try:
-            documents = self._doc_chunks.search(embedding, DOC_CHUNKS_PER_QUESTION)
-            context += [
-                f"[{found.source}]\n{found.content}" for found in documents if found.distance <= MAX_DOC_DISTANCE
-            ]
-        except SearchError as error:
-            self._count_search_failure(error)
-        try:
-            notes = self._note_embeddings.search(embedding, NOTES_PER_QUESTION)
-            context += [
-                f"[{found.source}]\n{found.content[:MAX_NOTE_CHARACTERS_IN_CONTEXT]}"
-                for found in notes
-                if found.distance <= MAX_NOTE_DISTANCE
-            ]
-        except SearchError as error:
-            self._count_search_failure(error)
-        return context
-
-    def _count_search_failure(self, error: Exception) -> None:
-        """A failed search is counted and logged (the type only, the question is never written down)."""
-        self._metrics.increment("agent.search_errors")
-        logger.warning("Search for the context failed, answering without it: %s", type(error).__name__)
+        self._tools = tools
 
     def ask(self, query: AskQuery) -> Answer:
-        """Send the question to the model and return its answer; the errors of the model go up unchanged."""
+        """Run the loop and return the answer; the errors of the model go up unchanged."""
         started_at = time.monotonic()
-        context = self._find_context(query.question)
+        messages = [
+            ChatMessage(role="system", content=SYSTEM_PROMPT),
+            ChatMessage(role="user", content=build_user_message(query.question, self._find_documents(query.question))),
+        ]
+        proposed_note: str | None = None
+        tool_names: list[str] = []
+        steps = 0
+        text = LIMIT_REACHED_TEXT
 
         try:
-            answer_text = self._llm_client.ask_llm(query.question, context)
+            while steps < MAX_AGENT_STEPS:
+                if steps > 0 and time.monotonic() - started_at >= AGENT_TIME_BUDGET_SECONDS:
+                    text = TIME_LIMIT_TEXT
+                    break
+                reply = self._llm_client.chat(messages, self._tools.specs())
+                steps += 1
+                if not reply.tool_calls:
+                    text = reply.text or ""
+                    break
+
+                messages.append(ChatMessage(role="assistant", content=reply.text, tool_calls=reply.tool_calls))
+                for position, call in enumerate(reply.tool_calls):
+                    if position >= MAX_TOOL_CALLS_PER_STEP:
+                        outcome = ToolOutcome(content='{"error": "too many tool calls at once"}', failed=True)
+                    else:
+                        outcome = self._run_tool(call)
+                        tool_names.append(call.name)
+                    if outcome.proposed_note is not None:
+                        proposed_note = outcome.proposed_note
+                    messages.append(ChatMessage(role="tool", content=outcome.content, tool_call_id=call.id))
         except LlmError:
             self._metrics.increment("agent.errors")
             raise
 
         duration_ms = (time.monotonic() - started_at) * 1000
-
         self._metrics.increment("agent.questions")
+        self._metrics.increment("agent.steps", steps)
         self._metrics.timing("agent.duration", duration_ms)
-        logger.info("Question answered in %.1f ms", duration_ms)
+        # only the numbers and the names of the tools: never the question, the notes or the answer
+        logger.info("Question answered in %.1f ms, %d steps, tools: %s", duration_ms, steps, tool_names or "none")
+        return Answer(text=text, proposed_note=proposed_note)
 
-        return Answer(text=answer_text)
+    def _run_tool(self, call: ToolCall) -> ToolOutcome:
+        """Run one tool call and count it. The name goes into a metric only if the tool exists: the model could
+        make up names, and every new name would create a new metric file."""
+        known = {spec.name for spec in self._tools.specs()}
+        outcome = self._tools.run(call.name, call.arguments)
+        self._metrics.increment(f"agent.tool.{call.name if call.name in known else 'unknown'}")
+        if outcome.failed:
+            self._metrics.increment("agent.tool_errors")
+        return outcome
+
+    def _find_documents(self, question: str) -> list[str]:
+        """Pieces of the project documents that are close in meaning to the question (RAG).
+        The search is a help, not a requirement: if it fails, the model answers without it (like the cache that
+        falls back to the database), and the failure is counted."""
+        try:
+            embedding = self._embedding_client.embed_query(question)
+            found = self._doc_chunks.search(embedding, DOC_CHUNKS_PER_QUESTION)
+        except (LlmError, SearchError) as error:
+            self._metrics.increment("agent.search_errors")
+            logger.warning("Search in the documents failed, answering without it: %s", type(error).__name__)
+            return []
+        return [f"[{piece.source}]\n{piece.content}" for piece in found if piece.distance <= MAX_DOC_DISTANCE]

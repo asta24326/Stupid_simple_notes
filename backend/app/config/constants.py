@@ -26,9 +26,8 @@ NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 # vector(1024) in the migration 0003 must have the same number
 EMBEDDING_DIMENSIONS = 1024
 
-# How many pieces of the documents and how many notes the assistant gets as context for one question
+# How many pieces of the documents the assistant gets as context for one question
 DOC_CHUNKS_PER_QUESTION = 4
-NOTES_PER_QUESTION = 4
 
 # A found piece is used only if it is close enough in meaning (cosine distance: smaller is closer);
 # measured on real questions: a fitting piece is at 0.4 to 0.7, an unrelated one from 0.85 (distances of this
@@ -37,11 +36,21 @@ NOTES_PER_QUESTION = 4
 MAX_DOC_DISTANCE = 0.82
 MAX_NOTE_DISTANCE = 0.70
 
-# How many titles of the latest notes the assistant gets in the overview of the notes
-NOTES_OVERVIEW_SIZE = 10
+# ----- The agent loop
+# The model may ask for tools at most this many times in a row; then the answer says that the limit is reached
+MAX_AGENT_STEPS = 4
+# Tool calls that one step may carry (a model may ask for several at once)
+MAX_TOOL_CALLS_PER_STEP = 4
+# A new step starts only while less than this time has passed: with the wait for one model call
+# (LLM_TIMEOUT_SECONDS, 20 s) the whole question stays within the 45 s that Nginx waits for the assistant
+AGENT_TIME_BUDGET_SECONDS = 20.0
 
-# A note can be long (up to MAX_TEXT_LENGTH); the model gets only the beginning, so one note cannot fill the context
-MAX_NOTE_CHARACTERS_IN_CONTEXT = 1500
+# What a tool gives back to the model: a note found by search is cut to this length, the whole result to the next one
+MAX_NOTE_CHARACTERS_IN_RESULT = 1500
+MAX_TOOL_RESULT_CHARACTERS = 4000
+# Notes of one search and of one page of list_notes
+NOTES_PER_SEARCH = 5
+MAX_NOTES_PER_PAGE = 20
 
 # Enough for an answer about notes; the model must not write endlessly
 MAX_ANSWER_TOKENS = 1024

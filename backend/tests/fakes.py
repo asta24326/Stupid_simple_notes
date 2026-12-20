@@ -3,17 +3,18 @@ from datetime import datetime
 
 from app.clients.llm.embedding_client_interface import EmbeddingClientInterface
 from app.clients.llm.llm_client_interface import LlmClientInterface
+from app.domain.chat import ChatMessage, ChatReply, ToolSpec
 from app.domain.errors import LlmError, SearchError
 from app.domain.found_text import FoundText
 from app.domain.note import Note
+from app.domain.note_match import NoteMatch
 from app.domain.note_text import NoteText
-from app.domain.notes_overview import NotesOverview
 from app.observability.metrics.metrics_interface import MetricsInterface
 from app.repositories.abstract_unit_of_work import AbstractUnitOfWork
 from app.repositories.cache.cache_interface import CacheInterface
 from app.repositories.doc_chunks_repository_interface import DocChunksRepositoryInterface
 from app.repositories.note_embeddings_repository_interface import NoteEmbeddingsRepositoryInterface
-from app.repositories.notes_overview_repository_interface import NotesOverviewRepositoryInterface
+from app.repositories.notes_reader_repository_interface import NotesReaderRepositoryInterface
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
 
 
@@ -232,22 +233,36 @@ class FakePoolForCounting:
 
 
 class FakeLlmClient(LlmClientInterface):
-    """A model for tests: no network, a prepared answer, remembers every question."""
+    """A model for tests: no network. It answers with prepared replies one after another (the last one repeats),
+    or with a text, and remembers every conversation it was given."""
 
-    def __init__(self, answer: str = "fake answer", error: LlmError | None = None) -> None:
-        """Answer with the given text, or raise the given error if one is passed."""
-        self.questions: list[str] = []
-        self.contexts: list[list[str] | None] = []
-        self._answer = answer
+    def __init__(
+        self,
+        answer: str = "fake answer",
+        error: LlmError | None = None,
+        replies: list[ChatReply] | None = None,
+    ) -> None:
+        """answer: the text of every reply; replies: a script of replies instead; error: raised by every call."""
+        self.calls: list[list[ChatMessage]] = []
+        self._replies = replies or [ChatReply(text=answer)]
         self._error = error
 
-    def ask_llm(self, question: str, context: list[str] | None = None) -> str:
-        """Remember the question and the context, then raise the prepared error or return the prepared answer."""
-        self.questions.append(question)
-        self.contexts.append(context)
+    @property
+    def questions(self) -> list[str]:
+        """The text of the question of every call, without the pieces of context (what the user asked)."""
+        return [self._question_of(messages) for messages in self.calls]
+
+    @staticmethod
+    def _question_of(messages: list[ChatMessage]) -> str:
+        content = next(message.content for message in messages if message.role == "user")
+        return content.split("QUESTION: ", 1)[-1]
+
+    def chat(self, messages: list[ChatMessage], tools: list[ToolSpec]) -> ChatReply:
+        """Remember the conversation, then raise the prepared error or return the next prepared reply."""
+        self.calls.append(list(messages))
         if self._error is not None:
             raise self._error
-        return self._answer
+        return self._replies[min(len(self.calls) - 1, len(self._replies) - 1)]
 
 
 class FakeEmbeddingClient(EmbeddingClientInterface):
@@ -316,7 +331,7 @@ class FakeNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
     def __init__(
         self,
         pending: list[NoteText] | None = None,
-        found: list[FoundText] | None = None,
+        found: list[NoteMatch] | None = None,
         error: SearchError | None = None,
     ) -> None:
         """pending: notes without an embedding; found: what every search returns; error: raised by every search."""
@@ -339,7 +354,7 @@ class FakeNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
         self.pending = [note for note in self.pending if note.id != note_id]
         return True
 
-    def search(self, embedding: list[float], limit: int) -> list[FoundText]:
+    def search(self, embedding: list[float], limit: int) -> list[NoteMatch]:
         """Remember the search, then raise the prepared error or return the prepared notes."""
         self.searches.append((embedding, limit))
         if self._error is not None:
@@ -347,16 +362,29 @@ class FakeNoteEmbeddingsRepository(NoteEmbeddingsRepositoryInterface):
         return self._found[:limit]
 
 
-class FakeNotesOverviewRepository(NotesOverviewRepositoryInterface):
-    """The overview of the notes with prepared numbers; by default there are no notes."""
+class FakeNotesReaderRepository(NotesReaderRepositoryInterface):
+    """Read-only view of notes kept in a list."""
 
-    def __init__(self, overview: NotesOverview | None = None, error: SearchError | None = None) -> None:
-        """overview: what every call returns; error: raised by every call if one is passed."""
-        self._overview = overview or NotesOverview(total=0, latest=[])
+    def __init__(self, notes: list[Note] | None = None, error: SearchError | None = None) -> None:
+        """notes: the alive notes, the newest first; error: raised by every call if one is passed."""
+        self._notes = notes or []
         self._error = error
 
-    def get_overview(self, limit: int) -> NotesOverview:
-        """Raise the prepared error or return the prepared overview (cut to the limit)."""
+    def get_note(self, note_id: int) -> Note | None:
+        """The note with this id, or None."""
+        self._check()
+        return next((note for note in self._notes if note.id == note_id), None)
+
+    def list_notes(self, limit: int, offset: int) -> list[Note]:
+        """A page of the notes."""
+        self._check()
+        return self._notes[offset : offset + limit]
+
+    def count_notes(self) -> int:
+        """How many notes there are."""
+        self._check()
+        return len(self._notes)
+
+    def _check(self) -> None:
         if self._error is not None:
             raise self._error
-        return NotesOverview(total=self._overview.total, latest=self._overview.latest[:limit])
