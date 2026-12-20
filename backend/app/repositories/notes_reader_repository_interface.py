@@ -16,5 +16,11 @@ class NotesReaderRepositoryInterface(ABC):
         """A page of alive notes, the newest first. Raises SearchError when the database cannot answer."""
 
     @abstractmethod
+    def search_by_words(self, query: str, limit: int) -> list[Note]:
+        """Alive notes that contain at least one word of the query (the word forms are matched: "travelling" finds
+        "travel"), the best match first. The second line of defence when the search by meaning is not available.
+        Raises SearchError when the database cannot answer."""
+
+    @abstractmethod
     def count_notes(self) -> int:
         """The number of alive notes. Raises SearchError when the database cannot answer."""

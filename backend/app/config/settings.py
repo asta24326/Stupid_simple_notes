@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # Model that turns a text into an embedding (the search by meaning); it uses the same key as the assistant
     embedding_model: str = "nvidia/nemotron-3.5-embed-1b"
 
+    # An embedding is a short call (about 0.5 s) and the search is a help, so a hanging call must not hold a question
+    # for the whole LLM_TIMEOUT_SECONDS: after this time the search gives up and the fallback takes over
+    embedding_timeout_seconds: float = 5.0
+
     # How often the background job looks for notes without an embedding (seconds)
     notes_embedding_interval_seconds: float = 10.0
 

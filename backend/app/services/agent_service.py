@@ -98,6 +98,8 @@ class AgentService:
         self._metrics.increment(f"agent.tool.{call.name if call.name in known else 'unknown'}")
         if outcome.failed:
             self._metrics.increment("agent.tool_errors")
+        if outcome.fallback:
+            self._metrics.increment("agent.search_fallbacks")
         return outcome
 
     def _find_documents(self, question: str) -> list[str]:

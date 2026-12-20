@@ -120,6 +120,24 @@ def test_ask_stops_when_the_time_budget_is_used_up_and_says_it_was_the_time(monk
     assert len(llm_client.calls) == 1
 
 
+def test_ask_counts_a_fallback_of_the_search_and_still_gives_the_notes_to_the_model():
+    """The embeddings are down: the search by words answers, the model gets the notes, the fallback is counted"""
+    llm_client = FakeLlmClient(
+        replies=[asks_for(call("c", "search_notes", {"query": "habit"})), ChatReply(text="Found note #23")]
+    )
+    metrics = FakeMetrics()
+    notes = [Note(23, "A tiny habit tracker", datetime(2026, 12, 1))]
+    service = make_service(
+        llm_client, metrics, embedding_client=FakeEmbeddingClient(error=LlmUnavailableError("DEGRADED")), notes=notes
+    )
+
+    answer = service.ask(AskQuery("find a note about habit tracker"))
+
+    assert answer.text == "Found note #23"
+    assert tool_results(llm_client)[0]["notes"][0]["id"] == 23
+    assert "agent.search_fallbacks" in metrics.increments
+
+
 def test_ask_tells_the_model_about_an_unknown_tool_and_goes_on():
     """The tool is not run; the error is the result, and the model can still answer"""
     llm_client = FakeLlmClient(replies=[asks_for(call("c", "delete_note", {"note_id": 1})), ChatReply(text="I cannot")])

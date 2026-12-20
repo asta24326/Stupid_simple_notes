@@ -22,11 +22,13 @@ TITLE_LENGTH = 80
 @dataclass(frozen=True)
 class ToolOutcome:
     """What running one tool gives: the text for the model, and what the loop needs to know besides.
-    failed: the tool could not do its job (counted in the metrics); proposed_note: a text that the user may save."""
+    failed: the tool could not do its job (counted in the metrics); proposed_note: a text that the user may save;
+    fallback: the tool used its second line of defence (counted in the metrics)."""
 
     content: str
     failed: bool = False
     proposed_note: str | None = None
+    fallback: bool = False
 
 
 TOOL_SPECS = [
@@ -126,12 +128,33 @@ class AgentTools:
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUESTION_LENGTH:
             return self._error(f"query must be a text of 1 to {MAX_QUESTION_LENGTH} characters")
-        embedding = self._embedding_client.embed_query(query.strip())
-        matches = [
-            m for m in self._note_embeddings.search(embedding, NOTES_PER_SEARCH) if m.distance <= MAX_NOTE_DISTANCE
+        try:
+            embedding = self._embedding_client.embed_query(query.strip())
+            matches = self._note_embeddings.search(embedding, NOTES_PER_SEARCH)
+        except (LlmError, SearchError):
+            # the search by meaning is not available (the embedding model or the vector search failed):
+            # a search by words in the database still works, and the model is told which one it got
+            return self._search_by_words(query.strip())
+        notes = [
+            {"id": m.id, "text": m.text[:MAX_NOTE_CHARACTERS_IN_RESULT]}
+            for m in matches
+            if m.distance <= MAX_NOTE_DISTANCE
         ]
-        notes = [{"id": m.id, "text": m.text[:MAX_NOTE_CHARACTERS_IN_RESULT]} for m in matches]
         return self._result({"found": len(notes), "notes": notes})
+
+    def _search_by_words(self, query: str) -> ToolOutcome:
+        """The fallback of search_notes. If the database fails here too, run() turns it into an error result."""
+        found = self._notes_reader.search_by_words(query, NOTES_PER_SEARCH)
+        notes = [{"id": n.id, "text": n.text[:MAX_NOTE_CHARACTERS_IN_RESULT]} for n in found]
+        result = {
+            "found": len(notes),
+            "notes": notes,
+            "search": (
+                "by words: the search by meaning is not available now, so only notes that contain a word of "
+                "the query are found; tell the user that other notes about the topic may exist"
+            ),
+        }
+        return ToolOutcome(content=json.dumps(result, ensure_ascii=False)[:MAX_TOOL_RESULT_CHARACTERS], fallback=True)
 
     def _get_note(self, arguments: dict) -> ToolOutcome:
         note_id = arguments.get("note_id")

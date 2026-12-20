@@ -130,9 +130,66 @@ def test_an_unknown_tool_and_broken_arguments_are_errors_for_the_model(name, arg
     assert result_of(outcome) == {"error": message}
 
 
-def test_a_failing_embedding_model_is_an_error_for_the_model_not_an_exception():
-    """The answer can still be written: the model is told that the tool is not available now"""
-    tools = make_tools(embedding_client=FakeEmbeddingClient(error=LlmUnavailableError("down")))
+HABIT = Note(id=23, text="Idea for the weekend project\n\nA tiny habit tracker: one screen", created_at=CREATED)
+PASTA = Note(id=4, text="Pasta with lemon", created_at=CREATED)
+
+
+def test_search_by_meaning_is_used_when_it_works():
+    """The fallback is only for a failure: a working search by meaning does not touch the notes by words"""
+    tools = make_tools(matches=[NoteMatch(23, "Habit tracker", 0.3)], notes=[PASTA])
+
+    outcome = tools.run("search_notes", '{"query": "habit tracker"}')
+
+    assert not outcome.fallback
+    assert "search" not in result_of(outcome)
+    assert [note["id"] for note in result_of(outcome)["notes"]] == [23]
+
+
+def test_search_notes_falls_back_to_words_when_the_embedding_model_fails():
+    """The endpoint of the embeddings is down: the note is still found by the words of the question"""
+    tools = make_tools(
+        notes=[PASTA, HABIT], embedding_client=FakeEmbeddingClient(error=LlmUnavailableError("DEGRADED"))
+    )
+
+    outcome = tools.run("search_notes", '{"query": "habit tracker"}')
+
+    result = result_of(outcome)
+    assert outcome.fallback
+    assert not outcome.failed
+    assert [note["id"] for note in result["notes"]] == [23]
+    assert result["search"].startswith("by words")
+
+
+def test_search_notes_falls_back_to_words_when_the_vector_search_fails():
+    """The database search by meaning failed: the same fallback"""
+    tools = AgentTools(
+        FakeEmbeddingClient(),
+        FakeNoteEmbeddingsRepository(error=SearchError("vector search failed")),
+        FakeNotesReaderRepository([HABIT]),
+    )
+
+    outcome = tools.run("search_notes", '{"query": "tracker"}')
+
+    assert outcome.fallback
+    assert [note["id"] for note in result_of(outcome)["notes"]] == [23]
+
+
+def test_the_search_by_words_finds_nothing_for_a_word_that_is_in_no_note():
+    """An empty result is a normal answer: the model says that nothing was found"""
+    tools = make_tools(notes=[PASTA], embedding_client=FakeEmbeddingClient(error=LlmUnavailableError("down")))
+
+    outcome = tools.run("search_notes", '{"query": "quantum physics"}')
+
+    assert result_of(outcome)["found"] == 0
+    assert not outcome.failed
+
+
+def test_search_notes_is_an_error_when_the_meaning_search_and_the_words_search_both_fail():
+    """Only when nothing works at all, the model is told that the tool is not available"""
+    tools = make_tools(
+        embedding_client=FakeEmbeddingClient(error=LlmUnavailableError("down")),
+        reader_error=SearchError("db down"),
+    )
 
     outcome = tools.run("search_notes", '{"query": "travel"}')
 

@@ -380,6 +380,12 @@ class FakeNotesReaderRepository(NotesReaderRepositoryInterface):
         self._check()
         return self._notes[offset : offset + limit]
 
+    def search_by_words(self, query: str, limit: int) -> list[Note]:
+        """Notes that contain a word of the query (a plain substring test, enough for the tests)."""
+        self._check()
+        words = [word for word in query.lower().split() if word]
+        return [note for note in self._notes if any(word in note.text.lower() for word in words)][:limit]
+
     def count_notes(self) -> int:
         """How many notes there are."""
         self._check()

@@ -90,7 +90,7 @@ else:
 embedding_client: EmbeddingClientInterface
 if settings.nvidia_api_key:
     embedding_client = NemotronEmbeddingClient(
-        settings.nvidia_api_key, settings.embedding_model, settings.llm_timeout_seconds
+        settings.nvidia_api_key, settings.embedding_model, settings.embedding_timeout_seconds
     )
 else:
     embedding_client = UnconfiguredEmbeddingClient()
