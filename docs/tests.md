@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (315 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (320 in total).
 
 ## Levels
 
@@ -60,12 +60,12 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 6 |
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 | StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
-| Assistant service (`AgentService`: the loop, the limits, the search in the documents) | unit | `unit/test_agent_service.py` | 16 |
+| Assistant service (`AgentService`: the loop, the limits, the search in the documents) | unit | `unit/test_agent_service.py` | 20 |
 | Tools of the assistant (`AgentTools`) | unit | `unit/test_agent_tools.py` | 26 |
 | Embedding client and its stand-in | unit | `unit/test_nemotron_embedding_client.py` | 7 |
 | Cutting the documents into pieces | unit | `unit/test_chunking.py` | 5 |
 | Indexing of the documents (`DocsIndexingService`) | unit | `unit/test_docs_indexing_service.py` | 5 |
-| Embeddings of notes and the background loop | unit | `unit/test_note_embedding_service.py` | 6 |
+| Embeddings of notes and the background loop | unit | `unit/test_note_embedding_service.py` | 7 |
 | Direction of imports between the layers | unit | `unit/test_layers.py` | 6 |
 | Model client (`NemotronClient`) | unit | `unit/test_nemotron_client.py` | 9 |
 | Assistant HTTP API and error mapping | component | `component/test_agent_handler.py` | 14 |

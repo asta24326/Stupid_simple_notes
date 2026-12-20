@@ -164,6 +164,7 @@ There are no logins and no sessions, so the visitor is the IP address; people be
 | `agent.tool.<name>` | counter | calls of a tool by its name (`search_notes`, `get_note`, `list_notes`, `propose_note`; a name the model made up is counted as `unknown`) |
 | `agent.tool_errors` | counter | tool calls that ended with an error for the model |
 | `agent.search_fallbacks` | counter | `search_notes` used the search by words because the search by meaning was not available |
+| `agent.limit_reached` | counter | an answer cut by the limit of steps or time (it is also in `agent.questions`: the question was answered, but not finished) |
 | `agent.search_errors` | counter | a failed search for the context (the question was still answered) |
 | `embeddings.notes` | counter | notes that got an embedding |
 | `embeddings.errors` | counter | rounds of the background job that failed |

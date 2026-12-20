@@ -42,6 +42,7 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 | `agent.steps` | counter | `AgentService`: steps of the loop (model calls) |
 | `agent.tool.<name>`, `agent.tool_errors` | counter | `AgentService`: tool calls by the name of the tool, and the calls that ended with an error |
 | `agent.search_fallbacks` | counter | `AgentService`: `search_notes` fell back to the search by words |
+| `agent.limit_reached` | counter | `AgentService`: an answer that was cut by the limit of steps or time (it is also counted as an answered question, so this counter is how the cut shows up) |
 | `notes.total` | gauge | notes counter (see below), at startup and then every `NOTES_COUNT_INTERVAL_SECONDS` |
 
 `{route}` is the **route template**, not the real path: `/api/notes/{note_id}` becomes `api.notes.note_id`. So the number of metrics does not grow with the number of notes. Every unknown path becomes `unknown`, and a method outside GET, POST, PUT, DELETE becomes `OTHER`, so a client cannot create new metrics.
@@ -86,14 +87,20 @@ Between two counts the number can be as old as the interval (an hour in the code
 | Cache hit ratio | `hit / (hit + miss)` |
 | Cache fallbacks per minute | failed Redis commands; normally zero |
 | Assistant questions per minute | answered and failed questions to the model |
-| Assistant answer time | p50 and p95 of the model call |
+| Assistant answer time | p50 and p95 of a whole question (all steps of the loop) |
+| Assistant problems per minute | the degradation that "answered" does not show: failed search of the documents, fallbacks to the search by words, tool errors, answers cut by a limit; all zeros means everything works |
+| Assistant tool calls per minute | calls of every tool by name; a rise of `unknown` means the model asks for tools that do not exist |
+| Steps per question | the average number of steps of the loop (1 means no tool was needed, a rise towards 4 means the model loops) |
+| Embeddings per minute | the background job: notes embedded and failed rounds (the embedding endpoint is down) |
 | Notes in total | the gauge `notes.total` |
 
 Health checks are sent as metrics too, but the panels leave them out: Docker calls the route every 10 seconds.
 
-StatsD sends a zero for a counter only after it has seen that counter since its own start, so a quiet counter would leave a gap. The panels of counters wrap the query in `transformNull(..., 0)`, which shows a zero line instead of an empty panel.
+StatsD sends a zero for a counter only after it has seen that counter since its own start, so a quiet counter would leave a gap. The panels of counters wrap the query in `transformNull(..., 0)`, which shows a zero line instead of an empty panel. A counter that has not happened yet does not exist in Graphite at all, so at the start the app sends a zero for every counter of the assistant and of the embeddings job (`register_metrics`), and the panels of failures show zeros, not "No data" (the same as for `cache.fallback`).
 
-![Grafana dashboard Notes](dashboard.png)
+![Grafana dashboard Notes: the service](dashboards_examples/dashboard-service.png)
+
+![Grafana dashboard Notes: the assistant](dashboards_examples/dashboard-assistant.png)
 
 To change the dashboard: edit it in Grafana, export it (with "Export for sharing externally" off), replace `notes.json` and commit.
 
