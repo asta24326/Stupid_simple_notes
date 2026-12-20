@@ -531,6 +531,73 @@ function setBubbleText(bubble, text) {
 }
 
 /*
+ * addProposal
+ * The assistant offers a note (the field "proposed_note" of the answer). The
+ * text is shown in a card with the button "Save note". NOTHING is stored
+ * until the click: the button sends the ordinary POST /api/notes with the
+ * text, exactly like the Save button of the editor. The text goes in with
+ * textContent (plain text), so it can never become HTML.
+ */
+function addProposal(text) {
+  const card = document.createElement('div');
+  card.className = 'message assistant proposal';
+
+  const label = document.createElement('div');
+  label.className = 'proposal-label';
+  label.textContent = 'Proposed note';
+
+  const body = document.createElement('div');
+  body.className = 'proposal-text';
+  body.textContent = text;
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'proposal-button';
+  button.textContent = 'Save note';
+  button.addEventListener('click', () => saveProposal(text, button));
+
+  card.append(label, body, button);
+  chat.append(card);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+/*
+ * saveProposal
+ * The click on "Save note" of a proposal: creates the note, reloads the list
+ * and opens the new note. The button is disabled during the request and
+ * stays disabled ("Saved") after a success, so one proposal makes one note.
+ * An error enables the button again, so the user can try once more.
+ */
+async function saveProposal(text, button) {
+  button.disabled = true;
+  button.textContent = 'Saving...';
+
+  try {
+    const response = await fetch('/api/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text }),
+    });
+
+    if (!response.ok) {
+      button.disabled = false;
+      button.textContent = 'Save note';
+      showError(await readError(response));
+      return;
+    }
+
+    const saved = await response.json();
+    await loadNotes();
+    selectNote(saved.id);
+    button.textContent = 'Saved';
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = 'Save note';
+    showError('Request failed: ' + err.message);
+  }
+}
+
+/*
  * askAssistant
  * Talks to the API: POST /api/agent/ask with {"question": "..."} (the key
  * "question" is the field of AskRequest in the backend) and shows the
@@ -565,6 +632,9 @@ async function askAssistant() {
     const data = await response.json();
     waiting.className = 'message assistant';
     setBubbleText(waiting, data.answer);
+    if (data.proposed_note) {
+      addProposal(data.proposed_note);
+    }
   } catch (err) {
     waiting.className = 'message error';
     waiting.textContent = 'Request failed: ' + err.message;
@@ -757,9 +827,10 @@ addMessage(
   'assistant intro',
   'Hi!\n\n' +
     'I am the assistant of this app. I can tell you what it does and how it is built, ' +
-    'and I can **find your notes by meaning**, for example: "find my notes about travelling" ' +
-    'or "what did I write about Docker?".\n\n' +
-    'I cannot change notes, and I know nothing outside this app.',
+    'and I can **find and read your notes**, for example: "find my notes about travelling", ' +
+    '"show note 5" or "how many notes do I have?". I can also **offer a new note**: ' +
+    'say "save a note: buy flowers on Friday" and press the button if you like it.\n\n' +
+    'I cannot change or delete notes, and I know nothing outside this app.',
 );
 
 pollDemo();
