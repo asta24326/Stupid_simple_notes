@@ -833,6 +833,12 @@ addMessage(
     'I cannot change or delete notes, and I know nothing outside this app.',
 );
 
+// A tab of the app on my own computer gets another name, so it is not mixed up with the site on the server
+// (the title in index.html stays the real one: the server and CI use it)
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+  document.title = 'DEV - SSP';
+}
+
 pollDemo();
 
 loadNotes()
