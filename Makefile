@@ -64,6 +64,11 @@ db:
 build:
 	docker compose up -d --build --wait
 
+# Put demo notes into an EMPTY database (a new machine); N=how many, 140 by default. A database that already has
+# notes is left alone: to add anyway, run: docker compose run --rm seed python -m app.seed --count 50 --always
+seed:
+	docker compose run --build --rm -e SEED_NOTES_COUNT=$(or $(N),140) seed
+
 # Start the whole stack plus the demo users and sentry(imitated traffic for the dashboard)
 demo:
 	docker compose --profile demo --profile errors up -d --build --wait
@@ -128,4 +133,4 @@ check:
 	./scripts/check.sh
 
 # Targets are commands, not files: always run them
-.PHONY: setup build db run fix lint test check migrate demo demo-stop errors load chaos-redis chaos-graphite chaos-db chaos-app restore
+.PHONY: setup build db run fix lint test check migrate seed demo demo-stop errors load chaos-redis chaos-graphite chaos-db chaos-app restore

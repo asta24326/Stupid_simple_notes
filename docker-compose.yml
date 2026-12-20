@@ -133,6 +133,33 @@ services:
       - frontend
     mem_limit: 128m
 
+  # ----- Seed service (one-shot: puts demo notes into an EMPTY database and exits)
+  seed:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: notes-app
+    command: ["python", "-m", "app.seed"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # 0 (the default) = do nothing. A number (for example 140) = put that many demo notes into a database that has
+      # no notes yet; a database that already has notes is never touched, so it is safe to leave it set
+      SEED_NOTES_COUNT: ${SEED_NOTES_COUNT:-0}
+      DEMO_NOTES_DIRECTORY: /scripts
+    volumes:
+      # the texts of the demo notes are the same as for the imitated users; they are not part of the image
+      - ./scripts:/scripts:ro
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    mem_limit: 128m
+
   # ----- App service(FastAPI)
   app:
     build: 
@@ -189,6 +216,10 @@ services:
       migrate:
         condition: service_completed_successfully
         # start only after migrate exited with code 0; if it failed, app never starts
+      seed:
+        condition: service_completed_successfully
+        # the demo notes are in the database before the app starts (and before the first list is cached);
+        # it also makes "up --wait" treat the finished job as normal
       index-docs:
         condition: service_completed_successfully
         # the search index of the documents is built before the assistant starts; a failure of the embedding

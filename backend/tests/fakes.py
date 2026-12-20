@@ -16,6 +16,7 @@ from app.repositories.doc_chunks_repository_interface import DocChunksRepository
 from app.repositories.note_embeddings_repository_interface import NoteEmbeddingsRepositoryInterface
 from app.repositories.notes_reader_repository_interface import NotesReaderRepositoryInterface
 from app.repositories.notes_repository_interface import NotesRepositoryInterface
+from app.repositories.notes_seed_repository_interface import NotesSeedRepositoryInterface
 
 
 class FakeNotesRepository(NotesRepositoryInterface):
@@ -397,3 +398,21 @@ class FakeNotesReaderRepository(NotesReaderRepositoryInterface):
     def _check(self) -> None:
         if self._error is not None:
             raise self._error
+
+
+class FakeNotesSeedRepository(NotesSeedRepositoryInterface):
+    """The notes table for the seeder, in a list."""
+
+    def __init__(self, existing: int = 0) -> None:
+        """existing: how many rows the table already has."""
+        self._existing = existing
+        self.inserted: list[tuple[str, datetime]] = []
+
+    def has_notes(self) -> bool:
+        """True if there were rows or the seeder inserted some."""
+        return self._existing > 0 or bool(self.inserted)
+
+    def insert_notes(self, notes: list[tuple[str, datetime]]) -> int:
+        """Remember the notes in the order they came."""
+        self.inserted.extend(notes)
+        return len(notes)
