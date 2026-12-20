@@ -1,6 +1,6 @@
 # Notes assistant (LLM agent)
 
-A question field in the browser and `POST /api/agent/ask`: the app finds the pieces of the project documents and the notes that are close in meaning to the question (RAG, see below), sends the question with them to a language model (LLM, a program that writes text) and returns the answer. The model makes one call and has no tools. The next version (the model calls tools in a loop with limits) is planned.
+A question field in the browser and `POST /api/agent/ask`. The assistant is an **agent**: a language model (LLM, a program that writes text) that can ask our code to run tools, in a loop with limits. Questions about the project are answered from pieces of the documents that the app finds before the loop (RAG, see below); questions about the notes are answered through the tools (search, read, list) that the model calls itself. The model can also **offer** a note, but only the user can save it: no tool writes.
 
 ```
 browser ──▶ Nginx ──▶ handler ──▶ AgentService ──▶ LlmClientInterface ──▶ NemotronClient ──HTTPS──▶ NVIDIA API
@@ -16,11 +16,13 @@ RAG (Retrieval-Augmented Generation): before the model is asked, the app looks f
 An **embedding** is a list of 1024 numbers that stands for the meaning of a text; texts with a similar meaning get close lists. The search takes the embedding of the question and asks the database (PostgreSQL with the extension **pgvector**) for the nearest ones by the cosine distance (0 is the same, 2 the opposite).
 
 ```
-question ──▶ embedding of the question ──┬──▶ doc_chunks (README, docs/*.md) ──┐
-                                          └──▶ notes.embedding (user notes) ───┤
-                                                                               ▼
-                    question + pieces that are close enough ──▶ model ──▶ answer
+question ──▶ embedding of the question ──▶ doc_chunks (README, docs/*.md)
+                                                   │ pieces that are close enough
+                                                   ▼
+                          question + pieces ──▶ the loop of the agent (see below)
 ```
+
+The same search is used by the tool `search_notes`, over `notes.embedding` instead of `doc_chunks`.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -28,28 +30,66 @@ question ──▶ embedding of the question ──┬──▶ doc_chunks (READ
 | Documents | `index_docs.py`, `services/chunking.py`, `services/docs_indexing_service.py` | the one-shot job `index-docs` (Compose) cuts `README.md` and `docs/*.md` by headings into pieces of at most 1200 characters and stores their embeddings in `doc_chunks`; a piece whose text did not change is not embedded again |
 | Notes | `services/note_embedding_service.py` | a background job (every 10 s, `NOTES_EMBEDDING_INTERVAL_SECONDS`) embeds the notes that have none: a new note, or a note whose text was changed (the update sets `embedding` back to NULL). Saving a note never waits for the model and never fails because of it |
 | Search | `repositories/db/doc_chunks_repository.py`, `note_embeddings_repository.py` | `ORDER BY embedding <=> query LIMIT n`, with HNSW indexes |
-| Assembly | `services/agent_service.py` | 4 pieces of documents and 4 notes at most; a piece is used only if its distance is small enough (`MAX_DOC_DISTANCE` 0.82, `MAX_NOTE_DISTANCE` 0.70); a note is cut to 1500 characters |
+| Assembly | `services/agent_service.py` | 4 pieces of documents at most, put into the question before the loop; a piece is used only if its distance is small enough (`MAX_DOC_DISTANCE` 0.82). The tool `search_notes` uses `MAX_NOTE_DISTANCE` 0.70, at most 5 notes, each cut to 1500 characters |
 
 **The limits are measured, not guessed.** On real questions a fitting piece had the distance 0.4 to 0.7 and an unrelated one 0.85 and more ("capital of France": 0.91 to 0.95). The numbers of this model lie close together, so the gap is narrow: a very loose question ("cooking" for a note about pasta) can fall outside the limit.
 
 **If the search fails** (the embedding model is down, the database does not answer), the question is still answered, but without the context that failed; `agent.search_errors` counts it. Like the cache that falls back to the database, the search is a help, not a requirement.
 
-**Two things the prompt had to learn.** Asked about notes that do not exist, the model listed 96 invented ones. Now the message always has a CONTEXT part (with "nothing was found for this question" when it is empty), and the system prompt says to name only notes that stand in the context. Asked for an exchange rate, the model gave a number; the prompt now limits it to the application and the notes.
+**Things the prompt had to learn.** Asked about notes that do not exist, the model once listed 96 invented ones (when it had no tools and no context). Now it must use a tool for notes and say "no matching notes" when a search finds nothing. Asked for an exchange rate, the model gave a number; the prompt limits it to the application and the notes.
 
-**Safety of the context.** Notes are written by users, so a note can contain orders for the model. The prompt marks the CONTEXT as data and not instructions; this lowers the risk, it does not remove it (a model can still be talked into things). The assistant has no tools yet, so the worst result is a wrong text.
+**The provider can fail.** The free embedding endpoint answered `400 ... DEGRADED function cannot be invoked` for both embedding models of the account for hours (checked with curl). The search then fails, and the assistant answers without the documents, and `search_notes` reports to the model that it is not available; the model says so instead of inventing. Reading by number (`get_note`) and listing (`list_notes`) do not need embeddings and keep working.
 
-## What an agent is (and what this version is not yet)
+**Safety of the context.** Notes are written by users, so a note can contain orders for the model. The prompt marks the CONTEXT and the results of the tools as data and not instructions; this lowers the risk, it does not remove it (a model can still be talked into things). That is why **no tool writes**: whatever a note says, the worst result is a wrong text.
 
-An agent is a model plus tools plus a loop: the model answers either with text or with "call this tool"; our code runs the tool (the model never touches the database itself) and gives the result back, until the model answers with text. The loop lives inside **one HTTP request** and ends with the answer. This version has the model only: no tools, no loop. It sees the notes only through the search above (the pieces that were found are put into the question), it cannot ask for more or change anything.
+## The agent: tools and the loop
+
+An agent is a model plus tools plus a loop: the model answers either with text or with "call this tool"; our code runs the tool (the model never touches the database itself) and gives the result back, until the model answers with text. The loop lives inside **one HTTP request** and ends with the answer.
+
+```
+question + pieces of documents
+        │
+        ▼
+ ┌─▶ model ──▶ text? ──yes──▶ answer
+ │      │ no: tool calls
+ │      ▼
+ │   our code runs them (AgentTools), cuts the results
+ │      │ results go back as messages with the role "tool"
+ └──────┘   at most 4 steps and 20 s, then a message that says which limit was reached
+```
+
+| Tool | What it does | Writes? |
+|---|---|---|
+| `search_notes(query)` | notes close in meaning to the query (up to 5, with ids) | no |
+| `get_note(note_id)` | the text of one note | no |
+| `list_notes(limit, offset)` | the total and a page of titles with ids (at most 20) | no |
+| `propose_note(text)` | remembers a text for the answer: the browser shows it as a card with the button **Save note** | no: the note is created by the ordinary `POST /api/notes` only when the user presses the button |
+
+Rules of the loop (`services/agent_service.py`, `services/agent_tools.py`):
+
+| Rule | Why |
+|---|---|
+| at most 4 steps (`MAX_AGENT_STEPS`), at most 4 calls in one step | a model can ask for tools for ever; the limit is also the limit of the cost: one question costs one to four calls |
+| a new step starts only within 20 s (`AGENT_TIME_BUDGET_SECONDS`); Nginx waits 45 s | with the wait of one model call (20 s) the answer comes before Nginx gives up |
+| a result of a tool is at most 4000 characters | one tool cannot fill the conversation |
+| an unknown tool, broken JSON, a wrong argument or a failed search is an **error result** for the model, not an exception | the model can react (try again, tell the user); one bad call does not break the answer |
+| every call gets a result, also the ones above the limit | the provider requires a result for each call id |
+| a metric name is built only from the names of real tools | the model could invent names, and each name would create a metric file |
+
+The documents are not a tool: they are searched once, before the loop (a question about the project needs them every time).
 
 ## Layers
 
 | Layer | File | Job |
 |---|---|---|
-| Handler | `handlers/agent_handler.py` | `POST /api/agent/ask`: validate the question, call the service, return `{"answer": ...}` |
+| Handler | `handlers/agent_handler.py` | `POST /api/agent/ask`: validate the question, call the service, return `{"answer": ..., "proposed_note": ... or null}` |
 | Schemas | `handlers/schemas.py` | `AskRequest` (strip spaces, 1 to 500 characters), `AnswerOut` |
-| Service | `services/agent_service.py` | takes `AskQuery`, returns `Answer`; measures the call, counts it, logs the time; no HTTP knowledge |
-| Contract | `clients/llm/llm_client_interface.py` | `ask_llm(question) -> str`; unlike cache and metrics it **raises**, because without an answer there is nothing to return |
+| Service | `services/agent_service.py` | the loop; takes `AskQuery`, returns `Answer`; counts, measures, logs the number of steps and the tool names (never the text); no HTTP knowledge |
+| Tools | `services/agent_tools.py` | the four tools, their descriptions for the model, the checks of the arguments |
+| Reader | `repositories/notes_reader_repository_interface.py`, `repositories/db/notes_reader_repository.py` | read-only view of the notes for the tools (its own connection per call, SELECT only) |
+| Contract | `clients/llm/llm_client_interface.py` | `chat(messages, tools) -> ChatReply` (a text or tool calls); unlike cache and metrics it **raises**, because without an answer there is nothing to return |
+| Types | `domain/chat.py` | `ChatMessage`, `ToolSpec`, `ToolCall`, `ChatReply`: our own types, so no library type goes above the client |
+| Prompts | `clients/llm/prompts.py` | the system prompt (the rules and the tools) and the message with the pieces of documents |
 | Client | `clients/llm/nemotron_client.py` | talks to the provider; turns every library error into `LlmTimeoutError` or `LlmUnavailableError` |
 | Stand-in | `clients/llm/unconfigured_llm_client.py` | used when `NVIDIA_API_KEY` is empty: the app starts, the assistant answers `503` |
 | Errors | `domain/errors.py`, `handlers/errors.py` | `LlmUnavailableError` → `503`, `LlmTimeoutError` → `504` |
@@ -108,7 +148,10 @@ There are no logins and no sessions, so the visitor is the IP address; people be
 |---|---|---|
 | `agent.questions` | counter | answered questions |
 | `agent.errors` | counter | failed questions (`LlmError`) |
-| `agent.duration` | timer | time of a successful call in ms |
+| `agent.duration` | timer | time of a whole question in ms (all steps) |
+| `agent.steps` | counter | steps of the loop (the model calls) of answered questions |
+| `agent.tool.<name>` | counter | calls of a tool by its name (`search_notes`, `get_note`, `list_notes`, `propose_note`; a name the model made up is counted as `unknown`) |
+| `agent.tool_errors` | counter | tool calls that ended with an error for the model |
 | `agent.search_errors` | counter | a failed search for the context (the question was still answered) |
 | `embeddings.notes` | counter | notes that got an embedding |
 | `embeddings.errors` | counter | rounds of the background job that failed |
@@ -128,10 +171,11 @@ curl -s -X POST localhost/api/agent/ask -H 'Content-Type: application/json' \
 
 | File | What |
 |---|---|
-| `unit/test_agent_service.py` | answer and question pass through; metrics of a good answer and of an error; the error is raised again unchanged; no text in the log |
-| `unit/test_nemotron_client.py` | the library client is replaced by a fake: the request (model, message, thinking off), timeout → `LlmTimeoutError`, other errors → `LlmUnavailableError`, an answer without text is a failure |
+| `unit/test_agent_service.py` | the loop with a scripted fake model: an answer at once, one tool, several tools, several calls in one step, the step limit, the time limit, an unknown tool, too many calls, a proposed note, metrics, errors, the search in the documents and its failures |
+| `unit/test_agent_tools.py` | every tool, bad arguments, a missing note, a failing search or database, the limit of a page and of a result; the model is offered four tools and none writes |
+| `unit/test_nemotron_client.py` | the library client is replaced by a fake: the request (model, messages, tools, thinking off), tool calls in the reply and in the next request, timeout → `LlmTimeoutError`, other errors → `LlmUnavailableError`, an empty reply is a failure |
 | `component/test_agent_handler.py` | statuses `200`, `422`, `503`, `504`, strip of spaces, the limit, log levels, and the real `main.app` without a key |
 
-## Next (v1)
+## Next
 
-Read-only tools (list, get, search notes), a loop with limits (steps, time, size of a tool result), a tool result that is never trusted as instructions, and a decision about keeping the dialog state between requests.
+Tools that change or delete notes (with a confirmation for every change, and a decision about a stronger protection from the orders hidden in a note), a history of the conversation between requests, a hybrid search (words and meaning), a short list of questions with the expected answers to measure the quality, and showing the sources of an answer in the browser.
