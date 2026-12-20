@@ -113,7 +113,7 @@ the database repository (a decorator), so the service does not know that a cache
 - **Must not:** know the business meaning of the operation.
 
 ### Assistant (LLM client)
-`POST /api/agent/ask` goes through `AgentService` to `LlmClientInterface`; `NemotronClient` calls the NVIDIA API and turns every library error into `LlmTimeoutError` or `LlmUnavailableError`. Unlike cache and metrics the client **raises**: without an answer there is nothing to return. Without a key `main.py` plugs in `UnconfiguredLlmClient`, so the app starts and the route answers `503`. Details: [agent.md](agent.md).
+`POST /api/agent/ask` goes through `AgentService`, which runs the loop of an agent: it asks the model (`LlmClientInterface.chat`, implemented by `NemotronClient` for the NVIDIA API), runs the tools the model asks for (`AgentTools`: `search_notes`, `get_note`, `list_notes`, `propose_note`; none of them writes) and goes on until the model answers with text or a limit is reached (4 steps, 20 s). Before the loop the app finds the pieces of the project documents that are close in meaning to the question (embeddings in PostgreSQL with pgvector). `search_notes` falls back to a search by words when the search by meaning is not available. The client raises its own errors (`LlmTimeoutError`, `LlmUnavailableError`), because without an answer there is nothing to return; the search is a help, so a failure of it does not stop the answer. Without a key `main.py` plugs in `UnconfiguredLlmClient`, so the app starts and the route answers `503`. Details: [agent.md](agent.md).
 
 ### Domain
 - **Files:** `backend/app/domain/note.py`, `backend/app/domain/errors.py`
@@ -302,7 +302,7 @@ Between two layers goes an object: the handler builds a request object of the se
 | What is counted as a request, under which name | Metrics middleware |
 | When a note counts as created, updated or deleted | Service (after the commit) |
 | A metrics failure must not break a request | `StatsdMetrics` |
-| Which provider answers questions, library errors become our errors | `NemotronClient` behind `LlmClientInterface` |
+| Which provider answers questions, library errors become our errors | `NemotronClient` behind `LlmClientInterface` (`chat(messages, tools)`) |
 | A model failure is `503`, a slow model is `504`, the question never goes to the log | Error mapping (`handle_llm_unavailable`, `handle_llm_timeout`) |
 | What is visible from outside | Compose `ports` (nginx; Grafana on the local address) |
 

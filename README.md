@@ -1,8 +1,23 @@
-# Notes App
+# Stupid Simple Notes
 
-A small notes service built from scratch, as a learning project in backend and DevOps: a layered **FastAPI** backend on **PostgreSQL** with a **Redis** cache, a full observability stack (metrics, logs, error tracking), an **assistant** that talks to a language model, and a small browser interface. The whole stack starts with one Docker Compose command.
+A notes service with an **AI agent** inside, built from scratch as a learning project in backend, DevOps and applied AI, and run like a small production system: a layered **FastAPI** backend on **PostgreSQL** (with **pgvector**) and **Redis**, a **RAG** search by meaning, an **agent** that uses tools in a loop with limits, metrics and error tracking, HTTPS on AWS, and a built-in demo for reviewers. The whole stack starts with one Docker Compose command.
 
-Source: https://github.com/asta24326/Stupid_simple_notes
+- Live demo: https://stupidsimplenotes.duckdns.org (press **Start demo**, then **Dashboard**)
+- Source: https://github.com/asta24326/Stupid_simple_notes
+
+## Highlights
+
+| Area | What is built | Details |
+|---|---|---|
+| **AI agent** | The assistant is a model that asks for tools and our code runs them, in a loop with limits (4 steps, 20 s, size of a result). Tools: `search_notes`, `get_note`, `list_notes`, `propose_note`. **No tool writes**: a note is saved only when the user presses a button, so an order hidden in a note cannot delete anything | [agent.md](docs/agent.md) |
+| **RAG** | Embeddings in PostgreSQL with pgvector. The project documents (README, `docs/`) are cut into pieces and embedded by a one-shot job; notes are embedded by a background job, so saving a note never waits for a model. The assistant answers questions about the project from the pieces it finds | [agent.md](docs/agent.md) |
+| **Graceful degradation** | The search is a help, not a requirement. The embedding model down: the documents are skipped and `search_notes` falls back to a search by words in PostgreSQL. Redis down: reads go to the database. A tool fails: the model gets an error to react to. Every step has a metric | [agent.md](docs/agent.md), [metrics.md](docs/metrics.md) |
+| **Prompt and model safety** | Notes and tool results are marked as data, not instructions; unknown tools and bad arguments are reported back to the model; a question never reaches the log; limits per visitor in Nginx | [agent.md](docs/agent.md) |
+| **Architecture** | Handlers, services, repositories, domain; request objects between the layers; interfaces for the cache, metrics, model and embedding clients, so everything is tested with fakes; a test checks the direction of imports | [architecture.md](docs/architecture.md) |
+| **Observability** | StatsD, Graphite, Grafana dashboard (requests, latency percentiles, cache, errors, and for the assistant: questions, answer time, tool calls, steps, fallbacks, problems), error tracking with GlitchTip | [metrics.md](docs/metrics.md) |
+| **Deploy** | Docker Compose on AWS EC2, automatic HTTPS (Caddy, Let's Encrypt), Nginx with limits, Security Groups, a budget alert; the deploy branch is `production` | [deploy.md](docs/deploy.md) |
+| **Demo for reviewers** | The button **Start demo** runs imitated users and errors on purpose for two minutes, with a read-only Grafana, so a reviewer sees the system working without any setup | [demo.md](docs/demo.md) |
+| **Quality** | 320 unit and component tests without a network, CI on GitHub Actions (start of the whole stack, API tests), formatting and lint checks before a commit | [tests.md](docs/tests.md) |
 
 ## Architecture
 
@@ -84,8 +99,8 @@ backend/
 - Unexpected errors (a `500`, a busy or an unreachable database) go to an error tracker (GlitchTip, Sentry protocol): one card per problem with a traceback, a counter and the request id, never with the text of a note; the API works the same without the tracker
 - A demo mode: imitated users for the dashboard and `make` commands that break one service at a time (see [docs/demo.md](docs/demo.md))
 - The whole stack (Nginx, FastAPI, PostgreSQL, Redis, migrations, Graphite, Grafana) starts with one Docker Compose command, locally or on one AWS server ([docs/deploy.md](docs/deploy.md))
-- 315 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
-- A notes assistant with search by meaning (RAG): `POST /api/agent/ask` finds the project documents and the notes that are close in meaning to the question (embeddings in PostgreSQL with pgvector; notes are embedded by a background job) and sends the question with them to a language model (NVIDIA Nemotron, free trial endpoint) behind a swappable client; if the search fails, the question is still answered; timeouts and provider failures become `504` and `503`, and the question never reaches the log (see [docs/agent.md](docs/agent.md))
+- 320 unit and component tests for the service, the cache, the HTTP layer, the middleware, the assistant, the health check and the logging setup, plus a test that checks the direction of imports between the layers (see [docs/tests.md](docs/tests.md))
+- A notes assistant that is an **agent** (see [docs/agent.md](docs/agent.md)): `POST /api/agent/ask` finds the pieces of the project documents that are close in meaning to the question (RAG: embeddings in PostgreSQL with pgvector), then runs a loop in which the model (NVIDIA Nemotron, free trial endpoint, behind a swappable client) asks for read-only tools (`search_notes`, `get_note`, `list_notes`) or offers a new note (`propose_note`, saved only by a click of the user); limits of steps, time and size stop the loop; a failed search falls back (to a search by words for the notes, to an answer without the documents); timeouts and provider failures become `504` and `503`; the question never reaches the log
 - A demo for reviewers (laptop and server): the button **Start demo** runs a few imitated users for two minutes (limited: one run at a time, a pause, a limit per day), the link **Dashboard** opens Grafana (on the server for viewing only), and a few errors are raised on purpose through our real error handlers; see [docs/deploy.md](docs/deploy.md)
 - A small browser interface (plain HTML, CSS and JS, served by Nginx) to show that everything works: two windows side by side, notes (list with "Load more", create, edit, delete) and the assistant chat
 
@@ -261,7 +276,13 @@ The app sends metrics to StatsD over UDP: requests, errors and duration per rout
 
 Metric names, concepts, decisions and limits: [docs/metrics.md](docs/metrics.md).
 
-![Grafana dashboard Notes](docs/dashboard.png)
+The service panels: requests, notes, cache, latency, errors.
+
+![Grafana dashboard Notes: the service](docs/dashboards_examples/dashboard-service.png)
+
+The assistant panels: answered and failed questions, answer time, the problems that "answered" does not show (a failed search, a fallback to the search by words, tool errors, answers cut by a limit), tool calls, steps per question and the background job that embeds the notes. The screenshot was taken while the embedding endpoint of the provider was down: the problems and the fallbacks are visible, and the questions were still answered.
+
+![Grafana dashboard Notes: the assistant](docs/dashboards_examples/dashboard-assistant.png)
 
 ## Error tracking
 
