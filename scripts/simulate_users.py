@@ -10,6 +10,7 @@ Usage:
     python3 scripts/simulate_users.py --users 10 --minutes 5
     python3 scripts/simulate_users.py --url http://localhost:8000
     python3 scripts/simulate_users.py --seed 12            # create 12 notes and keep them (demo data)
+    python3 scripts/simulate_users.py --seed 140           # a big set: the list needs "Load more" (50 per page)
     python3 scripts/simulate_users.py --minutes 2 --failures 4 --fail-url http://app:8000
                                                            # also make the app fail on purpose 4 times (the demo)
 """
@@ -25,6 +26,7 @@ import urllib.request
 from collections import Counter
 
 from demo_notes import NOTES, UPDATES
+from demo_notes_more import NOTES_MORE
 
 # (action name, weight): a bigger weight means the action is chosen more often.
 # The weights add up to 100, so they are percents: 70% reads (list, get, and "missing", a read of a note
@@ -147,9 +149,11 @@ def send_request(
 
 def seed_notes(base_url: str, count: int) -> None:
     """Create realistic notes and leave them (the demo data of a fresh server).
-    The note about the trip is always among them, the other ones are chosen at random."""
+    The note about the trip is always among them, the other ones are chosen at random from all the notes
+    (no note twice in one run; more than the number of all notes is not possible)."""
     statuses: Counter = Counter()
-    texts = [NOTES[0]] + random.sample(NOTES[1:], min(count - 1, len(NOTES) - 1))
+    others = NOTES[1:] + NOTES_MORE
+    texts = [NOTES[0]] + random.sample(others, min(count - 1, len(others)))
     random.shuffle(texts)
     for text in texts:
         send_request(base_url, statuses, "POST", "/api/notes", {"text": text})
