@@ -41,6 +41,7 @@ StatsD, carbon and graphite-web run in one container (`graphite`).
 | `agent.duration` | timer | `AgentService`, time of a whole question (all steps of the loop) |
 | `agent.steps` | counter | `AgentService`: steps of the loop (model calls) |
 | `agent.tool.<name>`, `agent.tool_errors` | counter | `AgentService`: tool calls by the name of the tool, and the calls that ended with an error |
+| `agent.search_fallbacks` | counter | `AgentService`: `search_notes` fell back to the search by words |
 | `notes.total` | gauge | notes counter (see below), at startup and then every `NOTES_COUNT_INTERVAL_SECONDS` |
 
 `{route}` is the **route template**, not the real path: `/api/notes/{note_id}` becomes `api.notes.note_id`. So the number of metrics does not grow with the number of notes. Every unknown path becomes `unknown`, and a method outside GET, POST, PUT, DELETE becomes `OTHER`, so a client cannot create new metrics.

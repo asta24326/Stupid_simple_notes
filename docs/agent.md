@@ -38,7 +38,17 @@ The same search is used by the tool `search_notes`, over `notes.embedding` inste
 
 **Things the prompt had to learn.** Asked about notes that do not exist, the model once listed 96 invented ones (when it had no tools and no context). Now it must use a tool for notes and say "no matching notes" when a search finds nothing. Asked for an exchange rate, the model gave a number; the prompt limits it to the application and the notes.
 
-**The provider can fail.** The free embedding endpoint answered `400 ... DEGRADED function cannot be invoked` for both embedding models of the account for hours (checked with curl). The search then fails, and the assistant answers without the documents, and `search_notes` reports to the model that it is not available; the model says so instead of inventing. Reading by number (`get_note`) and listing (`list_notes`) do not need embeddings and keep working.
+**The provider can fail, and there is a fallback.** The free embedding endpoint answered `400 ... DEGRADED function cannot be invoked` for both embedding models of the account for a day (checked with curl), and a hanging call once held a question for 40 seconds. So:
+
+| Failure | What the assistant does |
+|---|---|
+| the embedding call hangs | it gives up after `EMBEDDING_TIMEOUT_SECONDS` (5 s, a call takes about 0.5 s), not after the 20 s of the chat model |
+| the documents cannot be searched | the question is answered without the pieces of the documents (`agent.search_errors`) |
+| `search_notes` cannot search by meaning (the embedding model or the vector search failed) | **fallback**: the notes are searched by words in PostgreSQL (`to_tsvector('english', text) @@ to_tsquery(...)`, the words of the query are alternatives, the best match first); the result tells the model "by words: the search by meaning is not available now", so it can tell the user; counted in `agent.search_fallbacks` |
+| the words search fails too | an error result: the model says that the tool is not available |
+| `get_note`, `list_notes`, `propose_note` | do not need embeddings and keep working |
+
+The search by words is the second line of defence, not a replacement: it does not find a note by meaning ("trip" does not find "journey"), the stemming is English (`travelling` finds `travel`, other languages match the exact word), and it has no index (the table is small; for a big one add a GIN index on `to_tsvector`). The words come from `\w+`, so a query cannot bring an operator of the query language, and it goes to the database as a parameter anyway (checked with `'; DROP TABLE notes; --`).
 
 **Safety of the context.** Notes are written by users, so a note can contain orders for the model. The prompt marks the CONTEXT and the results of the tools as data and not instructions; this lowers the risk, it does not remove it (a model can still be talked into things). That is why **no tool writes**: whatever a note says, the worst result is a wrong text.
 
@@ -131,6 +141,7 @@ There are no logins and no sessions, so the visitor is the IP address; people be
 | `LLM_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` | model name; the prefix `nvidia/` is part of it (without it: `404`) |
 | `LLM_TIMEOUT_SECONDS` | `20` | how long to wait for the model before `504` |
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-1b` | the model that makes the embeddings |
+| `EMBEDDING_TIMEOUT_SECONDS` | `5` | how long to wait for an embedding before the search gives up (the fallback takes over) |
 | `NOTES_EMBEDDING_INTERVAL_SECONDS` | `10` | how often the background job looks for notes without an embedding |
 
 ## Answers
@@ -152,6 +163,7 @@ There are no logins and no sessions, so the visitor is the IP address; people be
 | `agent.steps` | counter | steps of the loop (the model calls) of answered questions |
 | `agent.tool.<name>` | counter | calls of a tool by its name (`search_notes`, `get_note`, `list_notes`, `propose_note`; a name the model made up is counted as `unknown`) |
 | `agent.tool_errors` | counter | tool calls that ended with an error for the model |
+| `agent.search_fallbacks` | counter | `search_notes` used the search by words because the search by meaning was not available |
 | `agent.search_errors` | counter | a failed search for the context (the question was still answered) |
 | `embeddings.notes` | counter | notes that got an embedding |
 | `embeddings.errors` | counter | rounds of the background job that failed |
@@ -172,7 +184,7 @@ curl -s -X POST localhost/api/agent/ask -H 'Content-Type: application/json' \
 | File | What |
 |---|---|
 | `unit/test_agent_service.py` | the loop with a scripted fake model: an answer at once, one tool, several tools, several calls in one step, the step limit, the time limit, an unknown tool, too many calls, a proposed note, metrics, errors, the search in the documents and its failures |
-| `unit/test_agent_tools.py` | every tool, bad arguments, a missing note, a failing search or database, the limit of a page and of a result; the model is offered four tools and none writes |
+| `unit/test_agent_tools.py` | every tool, bad arguments, a missing note, a failing database, the limit of a page and of a result; the search by meaning is preferred and the fallback to the search by words on each kind of failure (also when both fail); the model is offered four tools and none writes |
 | `unit/test_nemotron_client.py` | the library client is replaced by a fake: the request (model, messages, tools, thinking off), tool calls in the reply and in the next request, timeout → `LlmTimeoutError`, other errors → `LlmUnavailableError`, an empty reply is a failure |
 | `component/test_agent_handler.py` | statuses `200`, `422`, `503`, `504`, strip of spaces, the limit, log levels, and the real `main.app` without a key |
 

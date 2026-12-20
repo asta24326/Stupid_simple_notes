@@ -7,7 +7,7 @@ make test    # all tests, no database or Redis needed
 make check   # lint + format check + tests (run before every commit)
 ```
 
-Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (310 in total).
+Numbers below are test cases as pytest counts them: a parametrized test counts once per parameter set (315 in total).
 
 ## Levels
 
@@ -60,8 +60,8 @@ Tests live in folders by level: `backend/tests/unit/` and `backend/tests/compone
 | Connection pool in `provide_notes_service` | unit | `unit/test_provide_notes_service.py` | 6 |
 | Busy database answer (`DatabaseBusyError`) | component | `component/test_database_busy_handler.py` | 2 |
 | StatsD client (`StatsdMetrics`) | unit | `unit/test_statsd_metrics.py` | 9 |
-| Assistant service (`AgentService`: the loop, the limits, the search in the documents) | unit | `unit/test_agent_service.py` | 15 |
-| Tools of the assistant (`AgentTools`) | unit | `unit/test_agent_tools.py` | 22 |
+| Assistant service (`AgentService`: the loop, the limits, the search in the documents) | unit | `unit/test_agent_service.py` | 16 |
+| Tools of the assistant (`AgentTools`) | unit | `unit/test_agent_tools.py` | 26 |
 | Embedding client and its stand-in | unit | `unit/test_nemotron_embedding_client.py` | 7 |
 | Cutting the documents into pieces | unit | `unit/test_chunking.py` | 5 |
 | Indexing of the documents (`DocsIndexingService`) | unit | `unit/test_docs_indexing_service.py` | 5 |
